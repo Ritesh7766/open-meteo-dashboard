@@ -18,16 +18,9 @@ An interactive weather analytics dashboard powered by a Databricks meteorologica
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    A[Databricks Lakehouse] --> B[Python Exporter]
-    B --> C[JSON Snapshot]
-    C --> D[Plotly.js Dashboard]
-    E[GitHub Actions] --> B
-    D --> F[GitHub Pages]
-```
+A scheduled GitHub Actions workflow queries Databricks, exports analytical datasets as JSON and publishes an interactive Plotly.js dashboard through GitHub Pages.
 
-Data is refreshed daily through GitHub Actions and served as static JSON. No backend server or client-side database credentials are required.
+Data is refreshed daily without a backend server or exposed database credentials.
 
 Forecast reliability metrics use later forecast snapshots as references rather than observed weather measurements.
 
@@ -36,7 +29,7 @@ Forecast reliability metrics use later forecast snapshots as references rather t
 - **Frontend:** HTML, CSS, JavaScript, Plotly.js
 - **Data Warehouse:** Databricks, Delta Lake
 - **Data Export:** Python, Databricks SQL Connector
-- **CI/CD & Hosting:** GitHub Actions, GitHub Pages
+- **Automation & Hosting:** GitHub Actions, GitHub Pages
 
 ## Related Project
 
