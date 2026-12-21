@@ -1,7 +1,16 @@
 # Global Weather Intelligence
 
 [![Deployment](https://github.com/Ritesh7766/open-meteo-dashboard/actions/workflows/refresh-dashboard.yml/badge.svg)](https://github.com/Ritesh7766/open-meteo-dashboard/actions/workflows/refresh-dashboard.yml)
-[![Live Dashboard](https://img.shields.io/badge/Live_Dashboard-Explore-6366F1)](https://ritesh7766.github.io/open-meteo-dashboard/)
+[![Live Dashboard](https://img.shields.io/badge/Live_Dashboard-Explore-6366F1?logo=plotly&logoColor=white)](https://ritesh7766.github.io/open-meteo-dashboard/)
+
+![Databricks](https://img.shields.io/badge/Databricks-FF3621?logo=databricks&logoColor=white)
+![Delta Lake](https://img.shields.io/badge/Delta_Lake-003366?logo=delta&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![SQL](https://img.shields.io/badge/SQL-4479A1?logoColor=white)
+![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)
+![Plotly](https://img.shields.io/badge/Plotly-3F4F75?logo=plotly&logoColor=white)
+![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-2088FF?logo=githubactions&logoColor=white)
+![GitHub Pages](https://img.shields.io/badge/GitHub_Pages-222222?logo=githubpages&logoColor=white)
 
 An interactive global weather analytics dashboard powered by a meteorological data warehouse built on Databricks and Delta Lake.
 
@@ -11,7 +20,7 @@ An interactive global weather analytics dashboard powered by a meteorological da
 - Seven-day city-level weather forecasts.
 - Temperature heatmaps and daily temperature trends.
 - Daily and weekly weather rankings.
-- Forecast reliability analysis across prediction lead times.
+- Forecast consistency analysis across prediction lead times.
 - ETL pipeline monitoring and data quality metrics.
 
 ## Architecture
@@ -19,23 +28,19 @@ An interactive global weather analytics dashboard powered by a meteorological da
 ```mermaid
 flowchart TD
     A[Open-Meteo API] --> B[Databricks ETL Pipeline]
-    B --> C[Delta Lake]
-    C --> D[Python Data Exporter]
-    D --> E[JSON Data Assets]
-    E --> F[Interactive Dashboard]
-    G[GitHub Actions] --> D
+    B --> C[Bronze Tables]
+    C --> D[Silver Tables]
+    D --> E[Gold Tables]
+    D --> F[Python Data Exporter]
+    E --> F
+    G[GitHub Actions] --> F
+    F --> H[GitHub Pages]
+    H --> I[Interactive Plotly Dashboard]
 ```
 
 Data ingestion, transformation and analytical computations are handled by the upstream Databricks pipeline.
 
-A scheduled GitHub Actions workflow exports data from the warehouse and publishes the dashboard to GitHub Pages. The dashboard is refreshed daily and requires no dedicated backend server.
-
-## Tech Stack
-
-- **Data Warehouse:** Databricks, Delta Lake, SQL
-- **Data Export:** Python, Databricks SQL Connector
-- **Visualization:** JavaScript, Plotly.js
-- **Deployment:** GitHub Actions, GitHub Pages
+A scheduled GitHub Actions workflow exports data from the warehouse and publishes the dashboard to GitHub Pages. The dashboard refreshes daily and requires no dedicated backend server.
 
 ## Related Project
 
