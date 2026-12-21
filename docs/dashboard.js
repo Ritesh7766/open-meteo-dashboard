@@ -1,39 +1,85 @@
-
 'use strict';
 
 const $ = id => document.getElementById(id);
-
-const palette = [
-    '#7195cb',
-    '#e8a477',
-    '#77b6a4',
-    '#a99bd1'
-];
-
-// Shared temperature palette: cold (blue) to hot (red).
+const number = new Intl.NumberFormat('en-US');
+const palette = ['#52677f', '#8b70b1', '#26918c', '#b59552'];
+const TEMP_MIN = -30;
+const TEMP_MAX = 45;
 const temperatureColorscale = [
-    [0, '#2166ac'],
-    [0.25, '#92c5de'],
-    [0.5, '#f7f7f7'],
-    [0.75, '#f4a582'],
-    [1, '#b2182b']
+    [0, '#174e91'],
+    [20 / 75, '#5797ca'],
+    [30 / 75, '#b9dcec'],
+    [45 / 75, '#f3f4e9'],
+    [60 / 75, '#f4a36b'],
+    [1, '#b52132']
 ];
+const tempColorbar = { title: '°C', tickvals: [-30, -15, 0, 15, 30, 45] };
 
-const num = v => {
-    if (v === null || v === undefined || v === '') return null;
-    const n = Number(v);
+const num = value => {
+    if (value === null || value === undefined || value === '') return null;
+    const n = Number(value);
     return Number.isFinite(n) ? n : null;
 };
+const cityLabel = city => [city.name, city.country].filter(Boolean).join(', ');
+const formatCount = value => number.format(value);
+const ratio = (validated, ingested) => ingested ? 100 * validated / ingested : null;
 
-const city = r => `${r.name}, ${r.country}`;
+// Plotly loads in parallel with the manifest. Do not wait for the CDN
+// before discovering which forecast asset the browser actually needs.
+const plotlyReady = new Promise((resolve, reject) => {
+    if (window.Plotly) return resolve(window.Plotly);
+    const script = document.querySelector('script[src*="cdn.plot.ly"]');
+    if (!script) return reject(new Error('Plotly script not found.'));
+    script.addEventListener('load', () => window.Plotly
+        ? resolve(window.Plotly) : reject(new Error('Plotly unavailable.')));
+    script.addEventListener('error', () => reject(new Error('Could not load Plotly.')));
+    // An async script may have failed before this deferred script executed.
+    // Never leave the page indefinitely in a loading state.
+    setTimeout(() => {
+        if (window.Plotly) resolve(window.Plotly);
+        else reject(new Error('Plotly did not load. Check your network and reload.'));
+    }, 20000);
+});
+// A rejected CDN promise is handled when a chart requests it.
+plotlyReady.catch(() => {});
+
+async function fetchJSON(path, cache) {
+    const response = await fetch(path, { cache });
+    if (!response.ok) {
+        throw new Error(`Unable to load snapshot asset (${response.status}). Reload for the latest snapshot.`);
+    }
+    return response.json();
+}
+
+// Bounded LRU of promises: deduplicate concurrent downloads and release old
+// parsed data from browser memory. Content-hashed assets can use HTTP cache.
+function assetCache(limit) {
+    const entries = new Map();
+    return {
+        has: path => entries.has(path),
+        get(path) {
+            if (entries.has(path)) {
+                const value = entries.get(path);
+                entries.delete(path);
+                entries.set(path, value);
+                return value;
+            }
+
+            const value = fetchJSON(`data/${path}`, 'force-cache');
+            entries.set(path, value);
+            value.catch(() => {
+                if (entries.get(path) === value) entries.delete(path);
+            });
+            while (entries.size > limit) entries.delete(entries.keys().next().value);
+            return value;
+        }
+    };
+}
 
 const layout = {
     paper_bgcolor: '#fff',
     plot_bgcolor: '#fff',
-    font: {
-        family: 'Inter, system-ui, sans-serif',
-        color: '#40516b'
-    },
+    font: { family: 'Inter, system-ui, sans-serif', color: '#40516b' },
     margin: { l: 55, r: 20, t: 15, b: 50 },
     colorway: palette,
     legend: { orientation: 'h' },
@@ -41,604 +87,450 @@ const layout = {
     yaxis: { gridcolor: '#edf1f7' }
 };
 
-const axisTypes = {
-    daily: ['date', 'linear'],
-    heatmap: ['linear', 'category'],
-    ranking: ['linear', 'category'],
-    errors: ['category', 'linear'],
-    bias: ['category', 'linear'],
-    samples: ['category', 'linear'],
-    healthchart: ['date', 'linear']
-};
-
 function plot(id, traces, extra = {}) {
-    const config = {
+    const element = $(id);
+    if (element.classList.contains('chart-message')) element.replaceChildren();
+    element.classList.remove('chart-message');
+    return window.Plotly.react(element, traces, {
         ...layout,
         ...extra,
-        margin: {
-            ...layout.margin,
-            ...extra.margin
-        },
-        xaxis: {
-            ...layout.xaxis,
-            ...extra.xaxis,
-            autorange: true
-        },
-        yaxis: {
-            ...layout.yaxis,
-            ...extra.yaxis,
-            autorange: true
-        }
-    };
-
-    if (axisTypes[id]) {
-        config.xaxis.type = axisTypes[id][0];
-        config.yaxis.type = axisTypes[id][1];
-    }
-
-    Plotly.react(id, traces, config, {
-        responsive: true,
-        displaylogo: false
-    });
+        margin: { ...layout.margin, ...extra.margin },
+        xaxis: { ...layout.xaxis, ...extra.xaxis },
+        yaxis: { ...layout.yaxis, ...extra.yaxis }
+    }, { responsive: true, displaylogo: false });
 }
 
-function line(x, y, name) {
+function line(x, y, name, color, extra = {}) {
     return {
-        x,
-        y,
-        name,
+        x, y, name,
         type: 'scatter',
         mode: 'lines+markers',
         connectgaps: false,
-        marker: { size: 7 }
+        line: { color, width: 2 },
+        marker: { size: 7, color },
+        ...extra
     };
 }
 
-function empty(id) {
-    plot(id, [], {
-        xaxis: { visible: false },
-        yaxis: { visible: false },
-        annotations: [{
-            text: 'No data available yet',
-            showarrow: false,
-            x: 0.5,
-            y: 0.5,
-            xref: 'paper',
-            yref: 'paper',
-            font: {
-                size: 16,
-                color: '#94a3b8'
-            }
-        }]
-    });
+function message(id, text = 'No data available yet') {
+    const element = $(id);
+    if (window.Plotly && element.classList.contains('js-plotly-plot')) {
+        window.Plotly.purge(element);
+    }
+    element.classList.add('chart-message');
+    element.textContent = text;
 }
 
 function kpi(label, value) {
     const el = document.createElement('div');
     el.className = 'kpi';
-
     const a = document.createElement('span');
     a.textContent = label;
-
     const b = document.createElement('strong');
     b.textContent = value;
-
     el.append(a, b);
     return el;
 }
 
-async function main() {
-
-    // --------------------------------------------------
-    // Load exported warehouse data
-    // --------------------------------------------------
-
-    const response = await fetch('data/weather.json', {
-        cache: 'no-cache'
-    });
-
-    if (!response.ok) {
-        throw Error(
-            'No published snapshot yet. Run the export workflow.'
-        );
+// Defer off-screen data processing and Plotly chart creation. The fallback
+// preserves functionality in browsers without IntersectionObserver.
+function whenVisible(element, task) {
+    const run = () => Promise.resolve().then(task).catch(console.error);
+    if (!('IntersectionObserver' in window)) {
+        run();
+        return;
     }
+    const observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+            observer.disconnect();
+            run();
+        }
+    }, { rootMargin: '180px' });
+    observer.observe(element);
+}
 
-    const d = await response.json();
-
-    d.hourly = d.hourly ?? [];
-    d.daily = d.daily ?? [];
-    d.rankings = d.rankings ?? [];
-    d.errors = d.errors ?? [];
-    d.health = d.health ?? [];
-    d.watermark = d.watermark ?? [];
+async function main() {
+    // The manifest is the only URL that can change content between releases.
+    // Revalidate it instead of accidentally reusing an obsolete snapshot.
+    const manifest = await fetchJSON('data/manifest.json', 'no-cache');
+    if (manifest.version !== 2) throw new Error('Unsupported snapshot version. Reload after a refresh.');
+    const { hours, cities, weather, map_chunks: mapChunks, chunk_hours: chunkHours } = manifest;
 
     $('status').textContent =
-        `Exported ${new Date(d.exported_at).toLocaleString()} ` +
-        '· forecast timestamps in UTC unless noted';
+        `Exported ${new Date(manifest.exported_at).toLocaleString()} · Forecast timestamps in UTC unless noted`;
 
-    // --------------------------------------------------
-    // Prepare forecast data
-    // --------------------------------------------------
-
-    const hours = [
-        ...new Set(d.hourly.map(r => r.time))
-    ].sort();
-
-    const cities = [
-        ...new Set(d.hourly.map(city))
-    ].sort();
-
-    const countries = new Set(
-        d.hourly.map(r => r.country)
-    );
-
-    const byHour = new Map(
-        hours.map(h => [h, []])
-    );
-
-    d.hourly.forEach(r => {
-        byHour.get(r.time).push(r);
-    });
-
+    const countries = new Set(cities.map(city => city.country)).size;
+    const mapCache = assetCache(3);
+    const cityCache = assetCache(8);
+    const summaryCache = assetCache(1);
+    const summary = () => summaryCache.get(manifest.summary);
     const slider = $('timeline');
+    const citySelect = $('city');
 
     slider.max = Math.max(0, hours.length - 1);
+    const nextHour = hours.findIndex(hour => Date.parse(hour) > Date.now());
+    slider.value = nextHour < 0 ? Math.max(0, hours.length - 1) : Math.max(0, nextHour - 1);
+    slider.disabled = !hours.length;
+    $('play').disabled = !hours.length;
 
-    const initial = hours.findIndex(
-        h => Date.parse(h) >= Date.now()
-    );
+    // Build options in a fragment, rather than mutating the live DOM for
+    // every city.
+    const options = document.createDocumentFragment();
+    cities.forEach((city, index) => {
+        const option = document.createElement('option');
+        option.value = String(index);
+        option.textContent = cityLabel(city);
+        options.append(option);
+    });
+    citySelect.replaceChildren(options);
+    citySelect.disabled = !cities.length;
 
-    slider.value = initial < 0 ? 0 : initial;
-
-    // --------------------------------------------------
-    // Global weather map and KPI cards
-    // --------------------------------------------------
-
-    function renderHour() {
-        const h = hours[Number(slider.value)];
-        const rows = byHour.get(h) || [];
-
-        $('hour').textContent = h
-            ? h.replace('T', ' ').replace('Z', '')
-            : 'N/A';
-
-        const temps = rows
-            .map(r => num(r.temp))
-            .filter(v => v !== null);
-
-        const avg = temps.length
-            ? (
-                temps.reduce((a, b) => a + b, 0)
-                / temps.length
-            ).toFixed(1) + ' °C'
-            : 'N/A';
-
+    function renderKPIs(rows = null) {
+        const temps = rows ? rows.map(row => num(row[1])).filter(t => t !== null) : [];
+        const average = temps.length
+            ? (temps.reduce((a, b) => a + b, 0) / temps.length).toFixed(1) + ' °C'
+            : '—';
         $('kpis').replaceChildren(
-            kpi('Cities covered', cities.length),
-            kpi('Countries', countries.size),
-            kpi('Cities this hour', rows.length),
-            kpi('Mean temperature', avg),
-            kpi(
-                'Cities with hazards',
-                rows.length
-                    ? rows.filter(r => r.hazard === true).length
-                    : 'N/A'
-            )
+            kpi('Cities covered', formatCount(cities.length)),
+            kpi('Countries', formatCount(countries)),
+            kpi('Cities this hour', rows ? formatCount(rows.length) : '—'),
+            kpi('Mean temperature', average),
+            kpi('Cities with hazards', rows ? formatCount(rows.filter(row => row[6] === 1).length) : '—')
         );
+    }
+    renderKPIs();
 
-        if (!rows.length) {
-            empty('map');
+    let mapRequest = 0;
+    let cityRequest = 0;
+    let mapRenderQueue = Promise.resolve();
+    let cityRenderQueue = Promise.resolve();
+    let playing = false;
+    let playTimer = null;
+    let sliderTimer = null;
+    const nextAsset = index => mapChunks[Math.floor(index / chunkHours)];
+
+    function prefetchNextChunk(index) {
+        if (!playing || !hours.length) return;
+        // Preload just before crossing the next chunk boundary, not the
+        // entire week. This keeps the animation smooth on slower networks.
+        if (index % chunkHours < chunkHours - 2 && index < hours.length - 2) return;
+        const nextIndex = (index + 2) % hours.length;
+        const next = nextAsset(nextIndex);
+        if (next && !mapCache.has(next.file)) mapCache.get(next.file).catch(() => {});
+    }
+
+    async function renderHour(index) {
+        const request = ++mapRequest;
+        const hour = hours[index];
+        $('hour').textContent = hour ? hour.replace('T', ' ').replace('Z', '') : 'N/A';
+        if (!hour) return message('map');
+
+        const chunk = nextAsset(index);
+        $('map-status').textContent = mapCache.has(chunk.file) ? '' : 'Loading forecast hour…';
+
+        try {
+            const [data] = await Promise.all([mapCache.get(chunk.file), plotlyReady]);
+            mapRenderQueue = mapRenderQueue.catch(() => {}).then(async () => {
+                if (request !== mapRequest) return;
+                const rows = data.frames[index - data.start] || [];
+                renderKPIs(rows);
+                if (!rows.length) {
+                    message('map');
+                } else {
+                    const locations = rows.map(row => cities[row[0]]);
+                    await plot('map', [{
+                        type: 'scattergeo',
+                        mode: 'markers',
+                        lat: locations.map(city => num(city.lat)),
+                        lon: locations.map(city => num(city.lon)),
+                        text: locations.map(cityLabel),
+                        customdata: rows.map(row => [
+                            row[1], row[2], row[3], row[4], weather[row[5]] ?? 'Unknown'
+                        ]),
+                        hovertemplate:
+                            '%{text}<br>Temperature: %{customdata[0]} °C<br>' +
+                            'Feels like: %{customdata[1]} °C<br>Rain: %{customdata[2]} mm<br>' +
+                            'Wind: %{customdata[3]} m/s<br>%{customdata[4]}<extra></extra>',
+                        marker: {
+                            size: 9, opacity: 0.85,
+                            color: rows.map(row => num(row[1])),
+                            colorscale: temperatureColorscale,
+                            cmin: TEMP_MIN, cmax: TEMP_MAX,
+                            showscale: true,
+                            colorbar: tempColorbar,
+                            line: { width: 0.4, color: '#64748b' }
+                        }
+                    }], {
+                        margin: { l: 0, r: 0, t: 0, b: 0 },
+                        geo: {
+                            projection: { type: 'natural earth' },
+                            showland: true, landcolor: '#edf1f5',
+                            showocean: true, oceancolor: '#fafcff',
+                            showcountries: true, countrycolor: '#cbd5e1',
+                            showframe: false, bgcolor: '#fff'
+                        },
+                        uirevision: 'world'
+                    });
+                }
+            });
+            await mapRenderQueue;
+            if (request === mapRequest) {
+                $('map-status').textContent = '';
+                prefetchNextChunk(index);
+            }
+        } catch (error) {
+            if (request === mapRequest) {
+                $('map-status').textContent = error.message;
+                stopPlaying();
+                message('map', 'Forecast could not be loaded.');
+                renderKPIs();
+            }
+        }
+    }
+
+    function stopPlaying() {
+        playing = false;
+        clearTimeout(playTimer);
+        $('play').textContent = 'Play ▶';
+    }
+
+    async function tick() {
+        if (!playing) return;
+        slider.value = (Number(slider.value) + 1) % hours.length;
+        await renderHour(Number(slider.value));
+        if (playing) playTimer = setTimeout(tick, 650);
+    }
+
+    $('play').onclick = () => {
+        if (playing) return stopPlaying();
+        if (!hours.length) return;
+        clearTimeout(sliderTimer);
+        playing = true;
+        $('play').textContent = 'Pause';
+        prefetchNextChunk(Number(slider.value));
+        playTimer = setTimeout(tick, 0);
+    };
+
+    slider.addEventListener('input', () => {
+        stopPlaying();
+        // Invalidate a queued response immediately; debounce fast dragging.
+        ++mapRequest;
+        clearTimeout(sliderTimer);
+        const index = Number(slider.value);
+        $('hour').textContent = hours[index]?.replace('T', ' ').replace('Z', '') || 'N/A';
+        $('map-status').textContent = 'Loading selected forecast hour…';
+        sliderTimer = setTimeout(() => renderHour(index), 100);
+    });
+
+    // Kick off the critical request; keep other sections independent of it.
+    renderHour(Number(slider.value));
+
+    async function renderCity() {
+        const selected = cities[Number(citySelect.value)];
+        if (!selected) {
+            message('daily');
+            message('heatmap');
             return;
         }
 
-        plot('map', [{
-            type: 'scattergeo',
-            mode: 'markers',
+        const request = ++cityRequest;
+        $('city-status').textContent = cityCache.has(selected.file) ? '' : 'Loading city forecast…';
+        try {
+            const [data] = await Promise.all([cityCache.get(selected.file), plotlyReady]);
+            cityRenderQueue = cityRenderQueue.catch(() => {}).then(async () => {
+                if (request !== cityRequest) return;
 
-            lat: rows.map(r => num(r.city_lat)),
-            lon: rows.map(r => num(r.city_lon)),
-            text: rows.map(city),
+                const writes = [];
+                const daily = data.daily;
+                const dates = daily.map(row => row[0]);
+                if (daily.length) {
+                    writes.push(plot('daily', [
+                        line(dates, daily.map(row => num(row[1])), 'Min', '#2166ac'),
+                        line(dates, daily.map(row => num(row[2])), 'Mean', '#64748b'),
+                        line(dates, daily.map(row => num(row[3])), 'Max', '#b52132')
+                    ], {
+                        xaxis: { title: 'Local date', type: 'date' },
+                        yaxis: { title: '°C', type: 'linear' }
+                    }));
+                } else message('daily');
 
-            customdata: rows.map(r => [
-                r.temp,
-                r.feels,
-                r.rain,
-                r.wind,
-                r.weather
-            ]),
-
-            hovertemplate:
-                '%{text}<br>' +
-                'Temperature: %{customdata[0]} °C<br>' +
-                'Feels like: %{customdata[1]} °C<br>' +
-                'Rain: %{customdata[2]} mm<br>' +
-                'Wind: %{customdata[3]} m/s<br>' +
-                '%{customdata[4]}<extra></extra>',
-
-            marker: {
-                size: 9,
-                opacity: 0.85,
-                color: rows.map(r => num(r.temp)),
-                colorscale: temperatureColorscale,
-                cmin: -30,
-                cmax: 45,
-                showscale: true,
-                colorbar: { title: '°C' },
-                line: {
-                    width: 0.5,
-                    color: '#64748b'
-                }
+                const days = [...new Set(data.hourly.map(row => row[0]))].sort();
+                const cells = new Map(data.hourly.map(row => [`${row[0]}/${row[1]}`, num(row[2])]));
+                if (days.length) {
+                    writes.push(plot('heatmap', [{
+                        type: 'heatmap',
+                        x: Array.from({ length: 24 }, (_, i) => i),
+                        y: days,
+                        z: days.map(day => Array.from({ length: 24 }, (_, i) =>
+                            cells.get(`${day}/${i}`) ?? null)),
+                        colorscale: temperatureColorscale,
+                        zmin: TEMP_MIN, zmax: TEMP_MAX,
+                        colorbar: tempColorbar,
+                        hoverongaps: false,
+                        hovertemplate:
+                            'Date: %{y}<br>Local hour: %{x}:00<br>Temperature: %{z:.1f} °C<extra></extra>'
+                    }], {
+                        xaxis: { title: 'Local hour', type: 'linear', dtick: 2 },
+                        yaxis: { type: 'category' },
+                        margin: { l: 88, r: 10, t: 10, b: 50 }
+                    }));
+                } else message('heatmap');
+                await Promise.all(writes);
+                if (request === cityRequest) $('city-status').textContent = '';
+            });
+            await cityRenderQueue;
+        } catch (error) {
+            if (request === cityRequest) {
+                $('city-status').textContent = error.message;
+                message('daily', 'City forecast could not be loaded.');
+                message('heatmap', 'City forecast could not be loaded.');
             }
-        }], {
-            margin: { l: 0, r: 0, t: 0, b: 0 },
-            geo: {
-                projection: { type: 'natural earth' },
-                showland: true,
-                landcolor: '#edf1f5',
-                showocean: true,
-                oceancolor: '#fafcff',
-                showcountries: true,
-                countrycolor: '#cbd5e1',
-                showframe: false,
-                bgcolor: '#fff'
-            },
-            uirevision: 'world'
+        }
+    }
+
+    let cityRequested = false;
+    citySelect.addEventListener('change', () => {
+        cityRequested = true;
+        renderCity();
+    });
+    whenVisible($('city-charts'), () => {
+        if (!cityRequested) {
+            cityRequested = true;
+            return renderCity();
+        }
+    });
+
+    // Small analytical summary is shared by all three lazy sections.
+    function lazySummary(section, charts, render) {
+        whenVisible($(section), async () => {
+            try {
+                const [data] = await Promise.all([summary(), plotlyReady]);
+                await render(data);
+            } catch (error) {
+                charts.forEach(id => message(id, error.message));
+            }
         });
     }
 
-    slider.addEventListener('input', renderHour);
-
-    let timer = null;
-
-    $('play').onclick = () => {
-        if (timer) {
-            clearInterval(timer);
-            timer = null;
-            $('play').textContent = 'Play ▶';
-        } else if (hours.length) {
-            $('play').textContent = 'Pause';
-
-            timer = setInterval(() => {
-                slider.value =
-                    (Number(slider.value) + 1) % hours.length;
-
-                renderHour();
-            }, 650);
-        }
-    };
-
-    renderHour();
-
-    // --------------------------------------------------
-    // City selector
-    // --------------------------------------------------
-
-    $('city').replaceChildren();
-
-    cities.forEach(c => {
-        const option = document.createElement('option');
-
-        option.value = c;
-        option.textContent = c;
-
-        $('city').append(option);
-    });
-
-    // --------------------------------------------------
-    // Daily forecast and hourly heatmap
-    // --------------------------------------------------
-
-    function renderCity() {
-        const c = $('city').value;
-
-        const daily = d.daily
-            .filter(r => city(r) === c)
-            .sort((a, b) =>
-                a.forecast_date.localeCompare(b.forecast_date)
-            );
-
-        const x = daily.map(r => r.forecast_date);
-
-        if (daily.length) {
-            plot('daily', [
-                line(x, daily.map(r => num(r.low)), 'Min'),
-                line(x, daily.map(r => num(r.temp)), 'Mean'),
-                line(x, daily.map(r => num(r.high)), 'Max')
-            ], {
-                xaxis: {
-                    title: 'Local date',
-                    type: 'date'
-                },
-                yaxis: {
-                    title: '°C',
-                    type: 'linear'
-                }
-            });
-        } else {
-            empty('daily');
-        }
-
-        const rows = d.hourly.filter(
-            r => city(r) === c
-        );
-
-        const days = [
-            ...new Set(rows.map(r => r.forecast_date))
-        ].sort();
-
-        const cells = new Map(
-            rows.map(r => [
-                `${r.forecast_date}/${r.forecast_hour}`,
-                num(r.temp)
-            ])
-        );
-
-        if (days.length) {
-            plot('heatmap', [{
-                type: 'heatmap',
-
-                x: Array.from(
-                    { length: 24 },
-                    (_, i) => i
-                ),
-
-                y: days,
-
-                z: days.map(day =>
-                    Array.from(
-                        { length: 24 },
-                        (_, i) =>
-                            cells.get(`${day}/${i}`) ?? null
-                    )
-                ),
-
-                colorscale: temperatureColorscale,
-                colorbar: { title: '°C' },
-                hoverongaps: false,
-
-                hovertemplate:
-                    'Date: %{y}<br>' +
-                    'Local hour: %{x}:00<br>' +
-                    'Temperature: %{z:.1f} °C' +
-                    '<extra></extra>'
-            }], {
-                xaxis: {
-                    title: 'Local hour',
-                    type: 'linear',
-                    dtick: 2
-                },
-                yaxis: {
-                    type: 'category'
-                },
-                margin: {
-                    l: 100,
-                    r: 15,
-                    t: 10,
-                    b: 50
-                }
-            });
-        } else {
-            empty('heatmap');
-        }
-    }
-
-    $('city').onchange = renderCity;
-
-    renderCity();
-
-    // --------------------------------------------------
-    // City rankings
-    // --------------------------------------------------
-
-    const rank = [...d.rankings]
-        .filter(r =>
-            r.name &&
-            r.country &&
-            num(r.travel_score) !== null
-        )
-        .sort((a, b) =>
-            num(b.travel_score) - num(a.travel_score)
-        )
-        .slice(0, 15)
-        .reverse();
-
-    if (rank.length) {
-        const labels = rank.map(city);
-
-        plot('ranking', [{
-            type: 'bar',
-            orientation: 'h',
-
-            x: rank.map(r => num(r.travel_score)),
-            y: labels,
-
-            marker: {
-                color: '#77b6a4'
-            },
-
-            text: rank.map(r =>
-                num(r.travel_score).toFixed(3)
-            ),
-
+    lazySummary('rankings', ['ranking'], data => {
+        const rank = data.rankings
+            .filter(row => row.name && row.country && num(row.travel_score) !== null)
+            .sort((a, b) => num(b.travel_score) - num(a.travel_score))
+            .slice(0, 15).reverse();
+        if (!rank.length) return message('ranking');
+        const labels = rank.map(cityLabel);
+        return plot('ranking', [{
+            type: 'bar', orientation: 'h',
+            x: rank.map(row => num(row.travel_score)), y: labels,
+            marker: { color: '#26918c' },
+            text: rank.map(row => num(row.travel_score).toFixed(3)),
             textposition: 'auto',
-
-            hovertemplate:
-                '%{y}<br>' +
-                'Travel score: %{x:.3f}' +
-                '<extra></extra>'
+            hovertemplate: '%{y}<br>Travel score: %{x:.3f}<extra></extra>'
         }], {
-            margin: {
-                l: 200,
-                r: 30,
-                t: 10,
-                b: 50
-            },
-            xaxis: {
-                title: 'Travel score',
-                type: 'linear',
-                rangemode: 'tozero'
-            },
-            yaxis: {
-                type: 'category',
-                categoryorder: 'array',
-                categoryarray: labels,
-                automargin: true
-            }
+            margin: { l: 35, r: 25, t: 10, b: 50 },
+            xaxis: { title: 'Travel score', type: 'linear', rangemode: 'tozero' },
+            yaxis: { type: 'category', categoryorder: 'array', categoryarray: labels, automargin: true }
         });
-    } else {
-        empty('ranking');
-    }
-
-    // --------------------------------------------------
-    // Forecast reliability
-    // --------------------------------------------------
-
-    const e = [...d.errors]
-        .filter(r => num(r.lead_day) !== null)
-        .sort((a, b) =>
-            num(a.lead_day) - num(b.lead_day)
-        );
-
-    const lead = e.map(r => {
-        const start = num(r.lead_day) * 24;
-        return `${start}–${start + 23}h`;
     });
 
-    const leadAxis = {
-        title: 'Forecast lead time',
-        type: 'category',
-        categoryorder: 'array',
-        categoryarray: lead
-    };
-
-    if (e.length) {
-
-        // MAE and RMSE
-
-        plot('errors', [
-            line(
-                lead,
-                e.map(r => num(r.mae)),
-                'MAE'
-            ),
-            line(
-                lead,
-                e.map(r => num(r.rmse)),
-                'RMSE'
-            )
-        ], {
-            xaxis: leadAxis,
-            yaxis: {
-                title: '°C',
-                type: 'linear',
-                rangemode: 'tozero'
-            }
+    lazySummary('reliability', ['errors', 'bias', 'samples'], async data => {
+        const errors = [...data.errors].filter(row => num(row.lead_day) !== null)
+            .sort((a, b) => num(a.lead_day) - num(b.lead_day));
+        if (!errors.length) return ['errors', 'bias', 'samples'].forEach(id => message(id));
+        const lead = errors.map(row => {
+            const start = num(row.lead_day) * 24;
+            return `${start}–${start + 23}h`;
         });
-
-        // Signed forecast bias
-
-        plot('bias', [{
-            type: 'bar',
-
-            x: lead,
-            y: e.map(r => num(r.bias)),
-
-            marker: {
-                color: e.map(r =>
-                    num(r.bias) < 0
-                        ? '#7195cb'
-                        : '#e8a477'
-                )
-            },
-
-            hovertemplate:
-                'Lead time: %{x}<br>' +
-                'Bias: %{y:.3f} °C' +
-                '<extra></extra>'
-        }], {
-            xaxis: leadAxis,
-            yaxis: {
-                title: '°C',
-                type: 'linear',
-                rangemode: 'tozero',
-                zeroline: true,
-                zerolinecolor: '#64748b'
-            }
-        });
-
-        // Evaluated records
-
-        plot('samples', [{
-            type: 'bar',
-
-            x: lead,
-            y: e.map(r => num(r.samples)),
-
-            marker: {
-                color: palette[0]
-            },
-
-            hovertemplate:
-                'Lead time: %{x}<br>' +
-                'Records: %{y:,}' +
-                '<extra></extra>'
-        }], {
-            xaxis: leadAxis,
-            yaxis: {
-                title: 'Records',
-                type: 'linear',
-                rangemode: 'tozero',
-                tickformat: ',d'
-            }
-        });
-
-    } else {
-        ['errors', 'bias', 'samples'].forEach(empty);
-    }
-
-    // --------------------------------------------------
-    // Pipeline health
-    // --------------------------------------------------
-
-    const traces = [
-        'Ingested',
-        'Validated',
-        'Rejected'
-    ].map(series => {
-        const rows = d.health
-            .filter(v => v.series === series)
-            .sort((a, b) => a.day.localeCompare(b.day));
-
-        return line(
-            rows.map(v => v.day),
-            rows.map(v => num(v.records)),
-            series
-        );
+        const leadAxis = { title: 'Forecast lead time', type: 'category',
+            categoryorder: 'array', categoryarray: lead };
+        await Promise.all([
+            plot('errors', [
+                line(lead, errors.map(row => num(row.mae)), 'MAE', palette[0]),
+                line(lead, errors.map(row => num(row.rmse)), 'RMSE', palette[1])
+            ], { xaxis: leadAxis, yaxis: { title: '°C', rangemode: 'tozero' } }),
+            plot('bias', [{
+                type: 'bar', x: lead, y: errors.map(row => num(row.bias)),
+                marker: { color: errors.map(row => num(row.bias) < 0 ? '#2166ac' : '#b52132') },
+                hovertemplate: 'Lead time: %{x}<br>Bias: %{y:.3f} °C<extra></extra>'
+            }], { xaxis: leadAxis, yaxis: { title: '°C', rangemode: 'tozero',
+                zeroline: true, zerolinecolor: '#64748b' } }),
+            plot('samples', [{
+                type: 'bar', x: lead, y: errors.map(row => num(row.samples)),
+                marker: { color: palette[0] },
+                hovertemplate: 'Lead time: %{x}<br>Records: %{y:,}<extra></extra>'
+            }], { xaxis: leadAxis, yaxis: { title: 'Records', rangemode: 'tozero', tickformat: ',d' } })
+        ]);
     });
 
-    if (d.health.length) {
-        plot('healthchart', traces, {
-            xaxis: {
-                title: 'Date',
-                type: 'date'
-            },
-            yaxis: {
-                title: 'Records',
-                type: 'linear',
-                rangemode: 'tozero'
-            }
-        });
-    } else {
-        empty('healthchart');
+    lazySummary('health', ['healthchart'], data => renderHealth(data, manifest.exported_at));
+}
+
+function renderHealth(data, exportedAt) {
+    const watermark = data.watermark[0]?.last_processed_at ?? 'N/A';
+    $('watermark').textContent = 'Forecast error watermark (UTC): ' + watermark;
+
+    if (!data.health.length) {
+        $('health-kpis').replaceChildren();
+        return message('healthchart');
     }
 
-    // --------------------------------------------------
-    // Watermark
-    // --------------------------------------------------
+    // UTC date alignment; a missing series indicates zero rows for that day,
+    // as SQL GROUP BY omits groups with no records.
+    const series = new Map();
+    const end = new Date(exportedAt);
+    end.setUTCHours(0, 0, 0, 0);
+    const dates = Array.from({ length: 30 }, (_, i) =>
+        new Date(end.getTime() - (29 - i) * 86400000).toISOString().slice(0, 10));
+    dates.forEach(day => series.set(day, { Ingested: 0, Validated: 0, Rejected: 0 }));
 
-    $('watermark').textContent =
-        'Forecast error watermark (UTC): ' +
-        (d.watermark[0]?.last_processed_at ?? 'N/A');
+    data.health.forEach(row => {
+        const day = row.day;
+        if (series.has(day) && Object.hasOwn(series.get(day), row.series)) {
+            series.get(day)[row.series] += num(row.records) ?? 0;
+        }
+    });
+
+    const records = dates.map(day => series.get(day));
+    const ingested = records.map(row => row.Ingested);
+    const validated = records.map(row => row.Validated);
+    const rejected = records.map(row => row.Rejected);
+    const rates = records.map(row => ratio(row.Validated, row.Ingested));
+    const sum = values => values.reduce((a, b) => a + b, 0);
+    const validRate = ratio(sum(validated), sum(ingested));
+    const maxRate = Math.max(100, ...rates.filter(rate => rate !== null));
+
+    $('health-kpis').replaceChildren(
+        kpi('Ingested · 30d', formatCount(sum(ingested))),
+        kpi('Validated · 30d', formatCount(sum(validated))),
+        kpi('Rejected · 30d', formatCount(sum(rejected))),
+        kpi('Validation rate · 30d', validRate === null ? '—' : validRate.toFixed(2) + '%')
+    );
+
+    const customdata = records.map(row => [row.Validated, row.Rejected]);
+    return plot('healthchart', [{
+        type: 'bar',
+        name: 'Ingested records',
+        x: dates, y: ingested,
+        marker: { color: '#8295ab' },
+        customdata,
+        hovertemplate:
+            'Ingested: %{y:,}<br>Validated: %{customdata[0]:,}<br>' +
+            'Rejected: %{customdata[1]:,}<extra></extra>'
+    }, line(dates, rates, 'Validation rate', '#147d72', {
+        yaxis: 'y2',
+        customdata,
+        hovertemplate: 'Validation rate: %{y:.2f}%<br>' +
+            'Validated: %{customdata[0]:,}<extra></extra>'
+    })], {
+        margin: { l: 68, r: 64, t: 48, b: 50 },
+        hovermode: 'x unified',
+        xaxis: { title: 'UTC date', type: 'date', tickformat: '%b %d' },
+        yaxis: { title: 'Records', rangemode: 'tozero', tickformat: '~s', automargin: true },
+        yaxis2: { title: 'Validation rate', overlaying: 'y', side: 'right',
+            range: [0, Math.max(105, Math.ceil(maxRate + 5))], ticksuffix: '%',
+            showgrid: false, automargin: true },
+        legend: { orientation: 'h', y: 1.18, x: 0 }
+    });
 }
 
 main().catch(error => {

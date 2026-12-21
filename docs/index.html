@@ -1,1 +1,75 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Meteorological Data</title><link rel="stylesheet" href="styles.css"><script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script><script src="dashboard.js" defer></script></head><body><main><header><div><small>OPEN-METEO / DATA WAREHOUSE</small><h1>Meteorological Intelligence</h1><p>Global forecasts, city analytics and forecast reliability.</p></div><a href="https://github.com/Ritesh7766/open-meteo-etl-pipeline">View source ↗</a></header><nav><a href="#weather">Weather</a><a href="#rankings">Rankings</a><a href="#reliability">Reliability</a><a href="#health">Pipeline health</a></nav><p id="status" role="status">Loading warehouse snapshot…</p><section id="weather"><h2>Weather explorer</h2><div class="kpis" id="kpis"></div><article><div class="controls"><label for="timeline">Forecast hour (UTC) <strong id="hour"></strong></label><button id="play">Play ▶</button></div><input id="timeline" type="range" min="0" value="0" max="0" aria-label="Forecast hour"><div id="map" class="map"></div></article><label for="city">Explore city</label> <select id="city"></select><div class="grid"><article><h3>Daily temperature outlook</h3><div id="daily" class="chart"></div></article><article><h3>Local hourly temperature</h3><div id="heatmap" class="chart"></div></article></div></section><section id="rankings"><h2>City rankings</h2><article><h3>Weekly travel score · top 15</h3><div id="ranking" class="chart tall"></div></article></section><section id="reliability"><h2>Forecast reliability</h2><p>Deviations against later model forecasts, not measured observations.</p><div class="grid"><article><h3>Temperature MAE & RMSE</h3><div id="errors" class="chart"></div></article><article><h3>Signed temperature bias</h3><div id="bias" class="chart"></div></article><article><h3>Evaluated records</h3><div id="samples" class="chart"></div></article></div></section><section id="health"><h2>Pipeline health</h2><p id="watermark"></p><article><h3>Daily records · last 30 days (UTC)</h3><div id="healthchart" class="chart"></div></article></section><footer>Open-Meteo forecasts · Databricks Delta Lake · Periodically exported public data</footer></main></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Meteorological Data</title>
+    <link rel="stylesheet" href="styles.css?v=2">
+    <link rel="preconnect" href="https://cdn.plot.ly" crossorigin>
+    <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" async></script>
+    <script src="dashboard.js?v=2" defer></script>
+</head>
+<body>
+<main>
+    <header>
+        <div>
+            <small>OPEN-METEO / DATA WAREHOUSE</small>
+            <h1>Meteorological Intelligence</h1>
+            <p>Global forecasts, city analytics and forecast reliability.</p>
+        </div>
+        <a href="https://github.com/Ritesh7766/open-meteo-etl-pipeline">View source ↗</a>
+    </header>
+    <nav>
+        <a href="#weather">Weather</a>
+        <a href="#rankings">Rankings</a>
+        <a href="#reliability">Reliability</a>
+        <a href="#health">Pipeline health</a>
+    </nav>
+    <p id="status" role="status">Loading warehouse snapshot…</p>
+    <section id="weather">
+        <h2>Weather explorer</h2>
+        <div class="kpis" id="kpis"></div>
+        <article>
+            <div class="controls">
+                <label for="timeline">Forecast hour (UTC) <strong id="hour"></strong></label>
+                <button id="play" disabled>Play ▶</button>
+            </div>
+            <input id="timeline" type="range" min="0" value="0" max="0" aria-label="Forecast hour" disabled>
+            <div class="loading-status" id="map-status" role="status"></div>
+            <div id="map" class="map"></div>
+        </article>
+        <label for="city">Explore city</label>
+        <select id="city" disabled></select>
+        <div class="loading-status" id="city-status" role="status"></div>
+        <div class="grid" id="city-charts">
+            <article><h3>Daily temperature outlook</h3><div id="daily" class="chart"></div></article>
+            <article><h3>Local hourly temperature</h3><div id="heatmap" class="chart"></div></article>
+        </div>
+    </section>
+    <section id="rankings">
+        <h2>City rankings</h2>
+        <article><h3>Weekly travel score · top 15</h3><div id="ranking" class="chart tall"></div></article>
+    </section>
+    <section id="reliability">
+        <h2>Forecast reliability</h2>
+        <p>Deviations against later model forecasts, not measured observations.</p>
+        <div class="grid">
+            <article><h3>Temperature MAE &amp; RMSE</h3><div id="errors" class="chart"></div></article>
+            <article><h3>Signed temperature bias</h3><div id="bias" class="chart"></div></article>
+            <article><h3>Evaluated records</h3><div id="samples" class="chart"></div></article>
+        </div>
+    </section>
+    <section id="health">
+        <h2>Pipeline health</h2>
+        <p id="watermark"></p>
+        <div class="kpis" id="health-kpis"></div>
+        <article>
+            <h3>Daily throughput &amp; validation · last 30 UTC dates</h3>
+            <div id="healthchart" class="chart"></div>
+            <p class="chart-note">Validation rate = validated ÷ ingested per UTC date. The current day may be incomplete; the rate is a daily volume ratio, not a per-record reconciliation.</p>
+        </article>
+    </section>
+    <footer>Open-Meteo forecasts · Databricks Delta Lake · Periodically exported public data</footer>
+</main>
+</body>
+</html>
