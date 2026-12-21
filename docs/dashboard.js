@@ -10,6 +10,15 @@ const palette = [
     '#a99bd1'
 ];
 
+// Shared temperature palette: cold (blue) to hot (red).
+const temperatureColorscale = [
+    [0, '#2166ac'],
+    [0.25, '#92c5de'],
+    [0.5, '#f7f7f7'],
+    [0.75, '#f4a582'],
+    [1, '#b2182b']
+];
+
 const num = v => {
     if (v === null || v === undefined || v === '') return null;
     const n = Number(v);
@@ -250,11 +259,7 @@ async function main() {
                 size: 9,
                 opacity: 0.85,
                 color: rows.map(r => num(r.temp)),
-                colorscale: [
-                    [0, '#4575b4'],
-                    [0.5, '#f5f5ef'],
-                    [1, '#d65d55']
-                ],
+                colorscale: temperatureColorscale,
                 cmin: -30,
                 cmax: 45,
                 showscale: true,
@@ -387,8 +392,7 @@ async function main() {
                     )
                 ),
 
-                colorscale: 'RdBu',
-                reversescale: true,
+                colorscale: temperatureColorscale,
                 colorbar: { title: '°C' },
                 hoverongaps: false,
 
