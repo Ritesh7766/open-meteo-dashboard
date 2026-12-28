@@ -94,7 +94,7 @@ test('critical path requests only the manifest and one map chunk; other assets a
     assert.equal(h.requests[1].cache, 'force-cache');
     assert.equal(h.charts.find(c => c.id === 'map').traces[0].marker.cmin, -30);
 
-    h.show('city-charts');
+    h.show('city-panel');
     await h.settle();
     assert.equal(h.requests.filter(r => r.url.includes('city-')).length, 1);
     const heatmap = h.charts.find(c => c.id === 'heatmap').traces[0];
@@ -235,7 +235,7 @@ test('local heatmap spans the actual city temperatures without treating missing 
 test('heatmap palette can change without downloading the same city again', async () => {
     const h = harness();
     await h.settle();
-    h.show('city-charts');
+    h.show('city-panel');
     await h.settle();
     assert.equal(h.get('heatmap-palette').disabled, false);
     h.get('heatmap-palette').value = 'hot';
@@ -252,4 +252,49 @@ test('heatmap palette can change without downloading the same city again', async
     assert.equal(trace.reversescale, true);
     assert.equal(trace.zmin, 24);
     assert.equal(trace.zmax, 26);
+});
+
+test('compact daily forecast keeps cross-year dates and exact observed range', async () => {
+    const h = harness();
+    await h.settle();
+    const model = vm.runInContext(`calendarModel([
+        ['2027-01-01', 18, 24.8, 31], ['2026-12-30', 19, 27.6, 35],
+        ['2026-12-31', 20, 26.2, 34], ['invalid', 0, 99, 100]
+    ])`, h.context);
+    assert.deepEqual([...model.forecastRows.map(r=>r.day)], ['2026-12-30','2026-12-31','2027-01-01']);
+    assert.equal(model.forecastBounds.min, 24.8);
+    assert.equal(model.forecastBounds.max, 27.6);
+    assert.ok(model.forecastBounds.upper-model.forecastBounds.lower >= 15);
+    vm.runInContext(`renderCalendar([
+        ['2026-12-30',19,27.6,35],['2027-01-01',18,24.8,31]
+    ])`, h.context);
+    assert.equal(h.get('calendar').children.length, 2);
+    assert.equal(h.get('calendar').children[0].className, 'forecast-day');
+    assert.equal(h.get('history-details').hidden, true);
+    assert.match(h.get('calendar-summary').textContent, /2 available days/);
+    assert.equal(h.get('calendar-scale').children.length, 4);
+});
+
+test('sparse history stays compact; larger history includes only months with data', async () => {
+    const h = harness();
+    await h.settle();
+    vm.runInContext(`renderCalendar([['2027-01-01',0,2,4]],[
+        ['2026-12-30',0], ['2026-12-31',null], ['2027-01-01',9]
+    ])`, h.context);
+    assert.equal(h.get('history-details').hidden, false);
+    assert.equal(h.get('history-calendar').className, 'forecast-days');
+    assert.equal(h.get('history-calendar').children.length, 1);
+    assert.equal(h.get('history-calendar').children[0].children[1].textContent, '0.0°C');
+    vm.runInContext(`renderCalendar([['2027-01-01',0,2,4]],[
+        ...Array.from({length:15},(_,i)=>['2026-05-'+String(i+1).padStart(2,'0'),i]),
+        ['2026-12-25',3]
+    ])`, h.context);
+    assert.equal(h.get('history-calendar').className, 'history-months');
+    assert.equal(h.get('history-calendar').children.length, 2);
+    assert.match(h.get('history-calendar').children[0].children[0].textContent, /May 2026/);
+    assert.match(h.get('history-calendar').children[1].children[0].textContent, /Dec 2026/);
+    vm.runInContext('renderCalendar([],[])',h.context);
+    assert.equal(h.get('history-details').hidden,true);
+    assert.equal(h.get('history-calendar').children.length,0);
+    assert.equal(h.get('calendar-scale').children.length,0);
 });

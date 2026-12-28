@@ -35,50 +35,166 @@ function paletteColor(name, t) {
     return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * (x - i))).join(',')})`;
 }
 
-function renderCalendar(rows) {
-    const temps = new Map(rows.filter(r => num(r[1]) !== null).map(r => [r[0], num(r[1])]));
-    const root = $('calendar');
-    if (!temps.size) {
-        root.textContent = 'No daily temperature values available';
-        $('calendar-summary').textContent = $('calendar-scale').textContent = '';
+// Keep the daily scale at least 15 °C wide. A 1–3 °C variation
+// should not consume the entire colour spectrum. The exact data range is
+// displayed separately from the colour scale.
+function dailyTemperatureBounds(values) {
+    if (!values.length) return null;
+    const min = Math.min(...values), max = Math.max(...values);
+    const midpoint = (min + max) / 2;
+    return { min, max,
+        lower: Math.floor(Math.min(min, midpoint - 7.5)),
+        upper: Math.ceil(Math.max(max, midpoint + 7.5)) };
+}
+
+function calendarDate(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const date = new Date(value + 'T00:00:00Z');
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : null;
+}
+
+function calendarModel(daily, history = []) {
+    const forecast = new Map();
+    for (const row of daily) {
+        const day = calendarDate(row[0]);
+        if (day) forecast.set(day, {day, low: num(row[1]), mean: num(row[2]), high: num(row[3])});
+    }
+    const dates = [...forecast.keys()].sort();
+    const past = new Map();
+    for (const row of history) {
+        const day = calendarDate(row[0]), mean = num(row[1]);
+        // Never count forecast dates as historical dates, including local/UTC overlap.
+        if (day && mean !== null && (!dates.length || day < dates[0])) {
+            past.set(day, {day, mean, low: null, high: null});
+        }
+    }
+    const forecastRows = dates.map(day => forecast.get(day));
+    const historyRows = [...past.values()].sort((a,b) => a.day.localeCompare(b.day));
+    return {
+        forecastRows, historyRows,
+        forecastBounds: dailyTemperatureBounds(forecastRows.map(r => r.mean).filter(v => v !== null)),
+        historyBounds: dailyTemperatureBounds(historyRows.map(r => r.mean))
+    };
+}
+
+const calendarDayLabel = new Intl.DateTimeFormat('en-GB', {
+    weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'
+});
+const forecastDateLabel = day => calendarDayLabel.format(new Date(day + 'T00:00:00Z'));
+const temperatureLabel = value => value === null ? '—' : value.toFixed(1) + '°';
+
+function calendarElement(tag, className = '', text = '') {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = text;
+    return node;
+}
+
+function calendarColour(name, value, bounds) {
+    return value === null || !bounds ? '#e7eaf0' :
+        paletteColor(name, (value - bounds.lower) / (bounds.upper - bounds.lower));
+}
+
+function forecastCard(row, bounds, name, historical = false) {
+    const node = calendarElement('div', 'forecast-day');
+    const key = calendarElement('span', 'forecast-date', forecastDateLabel(row.day));
+    const mean = calendarElement('strong', 'forecast-mean',
+        row.mean === null ? '—' : temperatureLabel(row.mean) + 'C');
+    const range = calendarElement('span', 'forecast-range',
+        historical ? 'Daily mean' : `Low ${temperatureLabel(row.low)} · High ${temperatureLabel(row.high)}`);
+    const colour = calendarElement('div', 'forecast-swatch');
+    colour.style.background = calendarColour(name, row.mean, bounds);
+    node.title = `${row.day} · ${row.mean === null ? 'Mean unavailable' : 'Mean ' + row.mean.toFixed(1) + ' °C'}`;
+    node.setAttribute('aria-label', node.title);
+    node.append(key, mean, range, colour);
+    return node;
+}
+
+function renderCalendarLegend(id, name, bounds) {
+    const root = $(id);
+    if (!bounds) {
+        root.replaceChildren();
         return;
     }
-    const name = $('heatmap-palette').value;
-    const min = Math.min(...temps.values()), max = Math.max(...temps.values());
-    const last = new Date([...temps.keys()].sort().at(-1) + 'T00:00:00Z');
-    const el = (tag, className, text = '') => {
-        const node = document.createElement(tag);
-        node.className = className;
-        node.textContent = text;
-        return node;
-    };
-    // Twelve months ending at the newest date, so nothing is dropped at New Year.
-    root.replaceChildren(...Array.from({length: 12}, (_, n) => {
-        const first = new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth() - 11 + n, 1));
-        const year = first.getUTCFullYear(), month = first.getUTCMonth();
-        const box = el('div', 'month');
-        box.append(el('h3', '', first.toLocaleString('en-GB', {month: 'short', year: 'numeric', timeZone: 'UTC'})));
-        const grid = el('div', 'days');
-        grid.append(...[...'MTWTFSS'].map(d => el('b', '', d)));
-        const offset = (first.getUTCDay() + 6) % 7;
-        for (let i = 0; i < offset; i++) grid.append(el('span', ''));
-        const length = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-        for (let d = 1; d <= length; d++) {
-            const day = new Date(Date.UTC(year, month, d)).toISOString().slice(0, 10);
-            const temp = temps.get(day);
-            const cell = el('i', '');
-            cell.title = `${day}: ${temp === undefined ? 'no data' : temp.toFixed(1) + ' °C'}`;
-            if (temp !== undefined) cell.style.background = paletteColor(name, max > min ? (temp - min) / (max - min) : .5);
-            grid.append(cell);
-        }
-        box.append(grid);
-        return box;
-    }));
-    $('calendar-summary').textContent =
-        `Range: ${min.toFixed(1)}–${max.toFixed(1)} °C across ${temps.size} days, colours scaled to this city`;
-    const bar = el('div', 'bar');
+    const bar = calendarElement('div', 'bar');
     bar.style.background = `linear-gradient(90deg, ${(calendarStops[name] ?? calendarStops.jet).join(',')})`;
-    $('calendar-scale').replaceChildren(el('span', '', min.toFixed(1) + ' °C'), bar, el('span', '', max.toFixed(1) + ' °C'));
+    root.replaceChildren(calendarElement('span', 'scale-label', 'Mean colour scale'),
+        calendarElement('span', '', bounds.lower + ' °C'), bar,
+        calendarElement('span', '', bounds.upper + ' °C'));
+}
+
+function historyMonth(month, rows, name, bounds) {
+    const first = new Date(month + '-01T00:00:00Z');
+    const year = first.getUTCFullYear(), monthIndex = first.getUTCMonth();
+    const values = new Map(rows.map(row => [row.day, row.mean]));
+    const box = calendarElement('div', 'month');
+    box.append(calendarElement('h3', '', first.toLocaleString('en-GB', {
+        month: 'short', year: 'numeric', timeZone: 'UTC'
+    })));
+    const grid = calendarElement('div', 'days');
+    grid.append(...[...'MTWTFSS'].map(d => calendarElement('b', '', d)));
+    const offset = (first.getUTCDay() + 6) % 7;
+    for (let i = 0; i < offset; i++) grid.append(calendarElement('span'));
+    const length = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+    for (let d = 1; d <= length; d++) {
+        const day = new Date(Date.UTC(year, monthIndex, d)).toISOString().slice(0, 10);
+        const value = values.get(day);
+        const cell = calendarElement('div', 'history-cell');
+        cell.title = `${day}: ${value === undefined ? 'no data' : value.toFixed(1) + ' °C'}`;
+        cell.setAttribute('aria-label', cell.title);
+        if (value !== undefined) cell.style.background = calendarColour(name, value, bounds);
+        grid.append(cell);
+    }
+    box.append(grid);
+    return box;
+}
+
+function renderCalendar(daily, history = []) {
+    const model = calendarModel(daily, history);
+    const {forecastRows, historyRows, forecastBounds, historyBounds} = model;
+    const name = $('heatmap-palette').value;
+    const root = $('calendar');
+    if (forecastRows.length) {
+        root.replaceChildren(...forecastRows.map(row => forecastCard(row, forecastBounds, name)));
+        const available = forecastRows.filter(row => row.mean !== null).length;
+        $('calendar-summary').textContent = forecastBounds
+            ? `${available} available ${available === 1 ? 'day' : 'days'} · Mean range ${forecastBounds.min.toFixed(1)}–${forecastBounds.max.toFixed(1)} °C`
+            : 'Daily means unavailable';
+    } else {
+        root.textContent = 'No daily forecast data available';
+        $('calendar-summary').textContent = '';
+    }
+    renderCalendarLegend('calendar-scale', name, forecastBounds);
+
+    const details = $('history-details');
+    details.hidden = !historyRows.length;
+    if (!historyRows.length) {
+        details.open = false;
+        $('history-calendar').replaceChildren();
+        $('history-scale').replaceChildren();
+        $('history-summary').textContent = 'Past daily forecasts';
+        return;
+    }
+
+    $('history-summary').textContent =
+        `Past daily forecasts · ${historyRows.length} available ${historyRows.length === 1 ? 'day' : 'days'}`;
+    const historyRoot = $('history-calendar');
+    if (historyRows.length <= 14) {
+        // Sparse history uses the same compact date cards, not empty month grids.
+        historyRoot.className = 'forecast-days';
+        historyRoot.replaceChildren(...historyRows.map(row => forecastCard(row, historyBounds, name, true)));
+    } else {
+        historyRoot.className = 'history-months';
+        const months = new Map();
+        for (const row of historyRows) {
+            const month = row.day.slice(0, 7);
+            if (!months.has(month)) months.set(month, []);
+            months.get(month).push(row);
+        }
+        historyRoot.replaceChildren(...[...months].map(([month, rows]) =>
+            historyMonth(month, rows, name, historyBounds)));
+    }
+    renderCalendarLegend('history-scale', name, historyBounds);
 }
 
 const localDayLabel = new Intl.DateTimeFormat('en-GB', {
@@ -482,6 +598,7 @@ async function main() {
             message('daily');
             message('heatmap');
             $('heatmap-summary').textContent = '';
+            renderCalendar([], []);
             return;
         }
 
@@ -501,13 +618,15 @@ async function main() {
                         line(dates, daily.map(row => num(row[2])), 'Mean', '#64748b'),
                         line(dates, daily.map(row => num(row[3])), 'Max', '#b52132')
                     ], {
-                        xaxis: { title: 'Local date', type: 'date' },
-                        yaxis: { title: '°C', type: 'linear' }
+                        xaxis: { type: 'date', tickformat: '%d %b', automargin: true },
+                        yaxis: { title: '°C', type: 'linear' },
+                        legend: {orientation: 'h', x: .5, xanchor: 'center', y: -.18},
+                        margin: {b: 62}
                     }));
                 } else message('daily');
 
                 // Older snapshots have no history: fall back to the forecast days.
-                renderCalendar([...(data.history ?? []), ...daily.map(row => [row[0], row[2]])]);
+                renderCalendar(daily, data.history ?? []);
                 writes.push(renderHourlyHeatmap(data.hourly));
                 await Promise.all(writes);
                 if (request === cityRequest) $('city-status').textContent = '';
@@ -519,6 +638,7 @@ async function main() {
                 message('daily', 'City forecast could not be loaded.');
                 message('heatmap', 'City forecast could not be loaded.');
                 $('heatmap-summary').textContent = '';
+                renderCalendar([], []);
             }
         }
     }
@@ -533,7 +653,7 @@ async function main() {
         requestCity();
         renderHour(Number(slider.value));
     });
-    whenVisible($('city-charts'), () => {
+    whenVisible($('city-panel'), () => {
         if (!cityRequested) {
             cityRequested = true;
             return renderCity();

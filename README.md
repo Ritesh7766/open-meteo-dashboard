@@ -17,7 +17,7 @@ An interactive global weather analytics dashboard powered by a meteorological da
 ## Features
 
 - Interactive global weather map with hourly forecast playback.
-- Seven-day city-level weather forecasts.
+- Compact city-level daily forecast cards showing available dates, with a collapsible past model-forecast calendar. Months with no data are omitted; previous forecasts are not measured observations. Daily mean temperatures retain an adaptive colour domain at least 15°C wide to avoid exaggerating small variations.
 - City-local hourly temperature heatmaps with a classic thermal (Jet) adaptive colour scale with optional Hot and green-to-red palettes, explicitly marked missing hours and exact hover values; daily temperature trends. The global map retains its fixed scale for comparisons across cities.
 - Daily and weekly weather rankings.
 - Forecast consistency analysis across prediction lead times.

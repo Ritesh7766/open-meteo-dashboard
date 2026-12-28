@@ -4,10 +4,10 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Meteorological Data</title>
-    <link rel="stylesheet" href="styles.css?v=6">
+    <link rel="stylesheet" href="styles.css?v=7">
     <link rel="preconnect" href="https://cdn.plot.ly" crossorigin>
     <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" async></script>
-    <script src="dashboard.js?v=6" defer></script>
+    <script src="dashboard.js?v=7" defer></script>
 </head>
 <body>
 <main>
@@ -24,24 +24,17 @@
     </nav>
     <p id="status" role="status">Loading warehouse snapshot…</p>
     <section id="weather">
-        <article class="calendar-card">
-            <div class="heatmap-heading">
-                <h2>Local daily temperature calendar</h2>
-                    <label for="heatmap-palette" class="heatmap-palette-control">
-                        Palette
-                        <select id="heatmap-palette" disabled>
-                            <option value="jet" selected>Classic thermal (Jet)</option>
-                            <option value="hot">Hot</option>
-                            <option value="traffic">Green to red</option>
-                        </select>
-                    </label>
-            </div>
-            <div class="heatmap-meta"><p id="calendar-summary" class="heatmap-summary"></p><span class="heatmap-missing"><i aria-hidden="true"></i> No data</span></div>
-            <div id="calendar"></div>
-            <div id="calendar-scale" class="scale"></div>
-            <p class="heatmap-caption">Days are in the selected city's local time. Hover over a day for its average temperature.</p>
-        </article>
-        <h2>Global station temperatures</h2>
+        <div class="weather-heading">
+            <h2>Global station temperatures</h2>
+            <label for="heatmap-palette" class="heatmap-palette-control">
+                Temperature palette
+                <select id="heatmap-palette" disabled>
+                    <option value="jet" selected>Classic thermal (Jet)</option>
+                    <option value="hot">Hot</option>
+                    <option value="traffic">Green to red</option>
+                </select>
+            </label>
+        </div>
         <div class="kpis" id="kpis"></div>
         <article>
             <div class="controls">
@@ -52,7 +45,22 @@
             <div class="loading-status" id="map-status" role="status"></div>
             <div id="map" class="map"></div>
         </article>
+        <div id="city-panel">
         <div class="loading-status" id="city-status" role="status"></div>
+        <article class="calendar-card">
+            <div class="heatmap-heading">
+                <h2>Daily temperature forecast</h2>
+                <p id="calendar-summary" class="heatmap-summary" role="status"></p>
+            </div>
+            <div id="calendar" class="forecast-days" aria-label="Daily forecast"></div>
+            <div id="calendar-scale" class="scale"></div>
+            <details id="history-details" class="history-details" hidden>
+                <summary id="history-summary">Past daily forecasts</summary>
+                <p class="heatmap-caption">Past model forecasts, not measured observations. Only dates with data are included.</p>
+                <div id="history-calendar" aria-label="Historical daily forecasts"></div>
+                <div id="history-scale" class="scale"></div>
+            </details>
+        </article>
         <div class="grid" id="city-charts">
             <article><h3>Daily temperature outlook</h3><div id="daily" class="chart"></div></article>
             <article class="heatmap-card">
@@ -66,6 +74,7 @@
                 <div id="heatmap" class="chart heatmap-chart" aria-label="Hourly temperature heatmap by local date and hour"></div>
                 <p class="heatmap-caption">Hours shown in the selected city's local time. Hover over a cell for the temperature.</p>
             </article>
+        </div>
         </div>
     </section>
     <section id="rankings">
