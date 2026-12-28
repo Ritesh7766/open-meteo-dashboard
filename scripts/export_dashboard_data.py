@@ -42,7 +42,8 @@ QUERIES = {
         AVG(temp_error) AS bias,COUNT(temp_error) AS samples
         FROM {SCHEMA}.silver_forecast_errors GROUP BY 1 ORDER BY 1''',
     'health': ' UNION ALL '.join(f'''SELECT CAST(fetched_at AS DATE) AS day,
-        '{label}' AS series,COUNT(*) AS records FROM {SCHEMA}.{table}
+        '{label}' AS series, COUNT(*) AS records,
+        MAX(fetched_at) AS latest_fetched_at FROM {SCHEMA}.{table}
         WHERE fetched_at >= CAST(:start_utc AS DATE) - INTERVAL 29 DAYS
           AND fetched_at < CAST(:start_utc AS DATE) + INTERVAL 1 DAY
         GROUP BY 1'''

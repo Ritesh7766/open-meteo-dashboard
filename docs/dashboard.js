@@ -462,74 +462,255 @@ async function main() {
         ]);
     });
 
-    lazySummary('health', ['healthchart'], data => renderHealth(data, manifest.exported_at));
+    lazySummary('health', ['healthchart'], data => {
+        const control = $('health-range');
+        const render = () => renderHealth(data, manifest.exported_at, Number(control.value) || 30);
+        control.disabled = false;
+        control.addEventListener('change', () => render().catch(console.error));
+        return render();
+    });
 }
 
-function renderHealth(data, exportedAt) {
-    const watermark = data.watermark[0]?.last_processed_at ?? 'N/A';
-    $('watermark').textContent = 'Forecast error watermark (UTC): ' + watermark;
+const DAY_MS = 86400000;
+const dateLabel = new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'
+});
+const pct = value => value === null ? '—' : value.toFixed(2) + '%';
+const signedCount = value => (value > 0 ? '+' : value < 0 ? '−' : '') + formatCount(Math.abs(value));
 
-    if (!data.health.length) {
-        $('health-kpis').replaceChildren();
-        return message('healthchart');
-    }
+function utcTimestamp(value) {
+    if (!value) return null;
+    // Databricks queries run in UTC; a connector may return a naive timestamp.
+    const raw = String(value).replace(' ', 'T');
+    const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : raw + 'Z';
+    const timestamp = Date.parse(normalized);
+    return Number.isFinite(timestamp) ? timestamp : null;
+}
 
-    // UTC date alignment; a missing series indicates zero rows for that day,
-    // as SQL GROUP BY omits groups with no records.
-    const series = new Map();
+function formatUTC(timestamp) {
+    return timestamp === null ? 'Unavailable' :
+        new Date(timestamp).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+}
+
+function formatAge(timestamp, exportedAt) {
+    const end = utcTimestamp(exportedAt);
+    if (timestamp === null || end === null || timestamp > end) return 'Unavailable';
+    const minutes = Math.floor((end - timestamp) / 60000);
+    if (minutes < 1) return '<1 min';
+    if (minutes < 60) return minutes + ' min';
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return hours + 'h ' + (minutes % 60) + 'm';
+    return Math.floor(hours / 24) + 'd ' + (hours % 24) + 'h';
+}
+
+function healthModel(data, exportedAt, requestedDays = 30) {
+    const days = [7, 14, 30].includes(requestedDays) ? requestedDays : 30;
     const end = new Date(exportedAt);
     end.setUTCHours(0, 0, 0, 0);
-    const dates = Array.from({ length: 30 }, (_, i) =>
-        new Date(end.getTime() - (29 - i) * 86400000).toISOString().slice(0, 10));
-    dates.forEach(day => series.set(day, { Ingested: 0, Validated: 0, Rejected: 0 }));
+    const dates = Array.from({length: 30}, (_, i) =>
+        new Date(end.getTime() - (29 - i) * DAY_MS).toISOString().slice(0, 10));
+    const byDay = new Map(dates.map(day => [day, {
+        day, ingested: 0, validated: 0, rejected: 0, partial: day === dates.at(-1)
+    }]));
+    const keys = {Ingested: 'ingested', Validated: 'validated', Rejected: 'rejected'};
+    let latestFetch = null;
 
-    data.health.forEach(row => {
-        const day = row.day;
-        if (series.has(day) && Object.hasOwn(series.get(day), row.series)) {
-            series.get(day)[row.series] += num(row.records) ?? 0;
-        }
+    for (const row of data.health ?? []) {
+        const record = byDay.get(row.day);
+        if (!record || !Object.hasOwn(keys, row.series)) continue;
+        record[keys[row.series]] += num(row.records) ?? 0;
+        const fetched = utcTimestamp(row.latest_fetched_at);
+        if (row.series === 'Ingested' && fetched !== null &&
+            (latestFetch === null || fetched > latestFetch)) latestFetch = fetched;
+    }
+
+    const all = [...byDay.values()].map(row => {
+        const classified = row.validated + row.rejected;
+        return {
+            ...row, classified, difference: row.ingested - classified,
+            acceptance: ratio(row.validated, classified)
+        };
     });
+    const firstActivity = all.findIndex(row => row.ingested || row.classified);
+    // Trim only the inactive leading dates of the available export. A zero
+    // following recorded activity stays visible, even in a shorter period.
+    const start = Math.max(30 - days, firstActivity);
+    const rows = firstActivity === -1 ? [] : all.slice(start);
+    const sum = key => rows.reduce((total, row) => total + row[key], 0);
+    const ingested = sum('ingested'), validated = sum('validated'), rejected = sum('rejected');
+    const classified = validated + rejected;
+    const completed = rows.filter(row => !row.partial);
+    return {
+        rows, days, latestFetch, firstActivity, trimmed: firstActivity > 30 - days,
+        ingested, validated, rejected, classified,
+        difference: ingested - classified,
+        acceptance: ratio(validated, classified),
+        rejection: ratio(rejected, classified),
+        activeDays: completed.filter(row => row.ingested > 0).length,
+        missingDays: completed.filter(row => row.ingested === 0).length,
+        mismatchDays: completed.filter(row => row.difference !== 0).length,
+        completedDays: completed.length
+    };
+}
 
-    const records = dates.map(day => series.get(day));
-    const ingested = records.map(row => row.Ingested);
-    const validated = records.map(row => row.Validated);
-    const rejected = records.map(row => row.Rejected);
-    const rates = records.map(row => ratio(row.Validated, row.Ingested));
-    const sum = values => values.reduce((a, b) => a + b, 0);
-    const validRate = ratio(sum(validated), sum(ingested));
-    const maxRate = Math.max(100, ...rates.filter(rate => rate !== null));
+function healthKpi(label, value, detail) {
+    const element = kpi(label, value);
+    const note = document.createElement('small');
+    note.textContent = detail;
+    element.append(note);
+    return element;
+}
+
+function healthMetric(parent, label, value, list = false) {
+    const row = document.createElement('div');
+    row.className = 'health-outcome-row';
+    const name = document.createElement(list ? 'dt' : 'span');
+    const amount = document.createElement(list ? 'dd' : 'strong');
+    name.textContent = label;
+    amount.textContent = value;
+    row.append(name, amount);
+    parent.append(row);
+}
+
+function renderOutcomes(model) {
+    const parent = $('health-outcomes');
+    parent.replaceChildren();
+    const rate = document.createElement('div');
+    rate.className = 'health-outcome-rate';
+    rate.textContent = pct(model.acceptance);
+    const label = document.createElement('small');
+    label.textContent = 'accepted';
+    rate.append(label);
+    const bar = document.createElement('div');
+    bar.className = 'health-outcome-bar';
+    bar.setAttribute('role', 'img');
+    bar.setAttribute('aria-label', model.classified ?
+        pct(model.acceptance) + ' accepted, ' + pct(model.rejection) + ' rejected' :
+        'No classified records');
+    if (model.classified) {
+        for (const [type, value] of [['accepted', model.acceptance], ['rejected', model.rejection]]) {
+            const segment = document.createElement('div');
+            segment.className = type;
+            segment.style.width = value + '%';
+            bar.append(segment);
+        }
+    }
+    parent.append(rate, bar);
+    healthMetric(parent, 'Validated', formatCount(model.validated));
+    healthMetric(parent, 'Rejected', formatCount(model.rejected));
+
+    const checks = $('health-checks');
+    checks.replaceChildren();
+    healthMetric(checks, 'Classified vs ingested', pct(ratio(model.classified, model.ingested)), true);
+    healthMetric(checks, 'Net count difference', signedCount(model.difference), true);
+    healthMetric(checks, 'Completed days with ingestion', model.activeDays + ' / ' + model.completedDays, true);
+    healthMetric(checks, 'Completed days with no ingestion', String(model.missingDays), true);
+    healthMetric(checks, 'Completed days with count difference', String(model.mismatchDays), true);
+}
+
+function volumeStatus(row) {
+    if (row.partial) return ['partial', row.difference ? 'Partial · difference' : 'Partial day'];
+    if (!row.ingested && !row.classified) return ['missing', 'No records'];
+    if (row.difference) return ['mismatch', 'Count mismatch'];
+    return ['balanced', 'Counts match'];
+}
+
+function renderHealthTable(model) {
+    const body = $('health-table-body');
+    const fragment = document.createDocumentFragment();
+    for (const row of [...model.rows].reverse()) {
+        const tr = document.createElement('tr');
+        if (row.partial) tr.className = 'snapshot-day';
+        const values = [
+            dateLabel.format(new Date(row.day + 'T00:00:00Z')),
+            formatCount(row.ingested), formatCount(row.validated), formatCount(row.rejected),
+            signedCount(row.difference), pct(row.acceptance)
+        ];
+        values.forEach((value, index) => {
+            const cell = document.createElement('td');
+            cell.textContent = value;
+            if (index === 4 && row.difference) cell.className = 'health-alert';
+            tr.append(cell);
+        });
+        const cell = document.createElement('td');
+        const badge = document.createElement('span');
+        const [type, label] = volumeStatus(row);
+        badge.className = 'health-status ' + type;
+        badge.textContent = label;
+        cell.append(badge);
+        tr.append(cell);
+        fragment.append(tr);
+    }
+    if (!model.rows.length) {
+        const tr = document.createElement('tr');
+        const cell = document.createElement('td');
+        cell.colSpan = 7;
+        cell.className = 'health-empty';
+        cell.textContent = 'No recorded rows in the exported 30-day history.';
+        tr.append(cell);
+        fragment.append(tr);
+    }
+    body.replaceChildren(fragment);
+    $('health-table-count').textContent = model.rows.length + ' dates';
+}
+
+async function renderHealth(data, exportedAt, days = 30) {
+    const model = healthModel(data, exportedAt, days);
+    const watermark = utcTimestamp(data.watermark?.[0]?.last_processed_at);
+    $('watermark').textContent = formatUTC(watermark);
+    $('health-watermark-age').textContent = formatAge(watermark, exportedAt);
+    $('health-fetch').textContent = formatUTC(model.latestFetch);
+
+    const {rows} = model;
+    $('health-period').textContent = rows.length ?
+        dateLabel.format(new Date(rows[0].day + 'T00:00:00Z')) + ' – ' +
+        dateLabel.format(new Date(rows.at(-1).day + 'T00:00:00Z')) +
+        ' · ' + rows.length + ' UTC dates shown' :
+        'No recorded activity in the exported 30-day history';
 
     $('health-kpis').replaceChildren(
-        kpi('Ingested · 30d', formatCount(sum(ingested))),
-        kpi('Validated · 30d', formatCount(sum(validated))),
-        kpi('Rejected · 30d', formatCount(sum(rejected))),
-        kpi('Validation rate · 30d', validRate === null ? '—' : validRate.toFixed(2) + '%')
+        healthKpi('Ingested records', formatCount(model.ingested), 'Bronze layer'),
+        healthKpi('Validated records', formatCount(model.validated), 'Silver layer'),
+        healthKpi('Rejected records', formatCount(model.rejected),
+            pct(model.rejection) + ' of classified records'),
+        healthKpi('Net count difference', signedCount(model.difference),
+            'Ingested minus classified')
     );
+    renderOutcomes(model);
+    renderHealthTable(model);
 
-    const customdata = records.map(row => [row.Validated, row.Rejected]);
+    $('health-chart-note').textContent = rows.length ?
+        (model.trimmed ? 'Leading dates before the first recorded activity are hidden. ' : '') +
+        'Zero-volume dates remain visible; the snapshot day may be incomplete.' :
+        'The export contains no recorded ingestion or validation counts.';
+    if (!rows.length) return message('healthchart', 'No recorded activity');
+
+    const dates = rows.map(row => row.day);
+    const customdata = rows.map(row => [row.ingested, row.validated, row.rejected, row.difference, row.partial ? 'Partial day' : 'Completed date']);
+    const axisRange = [
+        new Date(Date.parse(dates[0]) - DAY_MS * .55).toISOString(),
+        new Date(Date.parse(dates.at(-1)) + DAY_MS * .55).toISOString()
+    ];
     return plot('healthchart', [{
-        type: 'bar',
-        name: 'Ingested records',
-        x: dates, y: ingested,
-        marker: { color: '#8295ab' },
+        type: 'bar', name: 'Ingested', x: dates,
+        y: rows.map(row => row.ingested),
+        marker: {color: rows.map(row => row.partial ? '#dce7f4' : '#789bc0'),
+            line: {color: rows.map(row => row.partial ? '#9bb1ca' : '#789bc0'), width: 1}},
         customdata,
-        hovertemplate:
-            'Ingested: %{y:,}<br>Validated: %{customdata[0]:,}<br>' +
-            'Rejected: %{customdata[1]:,}<extra></extra>'
-    }, line(dates, rates, 'Validation rate', '#147d72', {
-        yaxis: 'y2',
+        hovertemplate: 'Ingested: %{y:,}<extra></extra>'
+    }, line(dates, rows.map(row => row.classified), 'Validated + rejected', '#147d72', {
+        line: {color: '#147d72', width: 2.5},
+        marker: {size: 6, color: '#147d72', line: {color: '#fff', width: 1}},
         customdata,
-        hovertemplate: 'Validation rate: %{y:.2f}%<br>' +
-            'Validated: %{customdata[0]:,}<extra></extra>'
+        hovertemplate: 'Validated: %{customdata[1]:,}<br>Rejected: %{customdata[2]:,}<br>' +
+            'Difference: %{customdata[3]:+,d}<br>%{customdata[4]}<extra></extra>'
     })], {
-        margin: { l: 68, r: 64, t: 48, b: 50 },
-        hovermode: 'x unified',
-        xaxis: { title: 'UTC date', type: 'date', tickformat: '%b %d' },
-        yaxis: { title: 'Records', rangemode: 'tozero', tickformat: '~s', automargin: true },
-        yaxis2: { title: 'Validation rate', overlaying: 'y', side: 'right',
-            range: [0, Math.max(105, Math.ceil(maxRate + 5))], ticksuffix: '%',
-            showgrid: false, automargin: true },
-        legend: { orientation: 'h', y: 1.18, x: 0 }
+        showlegend: false, bargap: .33, hovermode: 'x unified',
+        margin: {l: 56, r: 12, t: 12, b: 42},
+        xaxis: {type: 'date', range: axisRange, tickformat: '%b %d', hoverformat: '%b %d, %Y',
+            nticks: Math.min(7, rows.length), showgrid: false, automargin: true},
+        yaxis: {title: 'Records', rangemode: 'tozero', tickformat: '~s',
+            gridcolor: '#edf1f7', zerolinecolor: '#dbe5f0', automargin: true}
     });
 }
 

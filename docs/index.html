@@ -4,10 +4,10 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Meteorological Data</title>
-    <link rel="stylesheet" href="styles.css?v=2">
+    <link rel="stylesheet" href="styles.css?v=3">
     <link rel="preconnect" href="https://cdn.plot.ly" crossorigin>
     <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" async></script>
-    <script src="dashboard.js?v=2" defer></script>
+    <script src="dashboard.js?v=3" defer></script>
 </head>
 <body>
 <main>
@@ -60,13 +60,73 @@
         </div>
     </section>
     <section id="health">
-        <h2>Pipeline health</h2>
-        <p id="watermark"></p>
-        <div class="kpis" id="health-kpis"></div>
-        <article>
-            <h3>Daily throughput &amp; validation · last 30 UTC dates</h3>
-            <div id="healthchart" class="chart"></div>
-            <p class="chart-note">Validation rate = validated ÷ ingested per UTC date. The current day may be incomplete; the rate is a daily volume ratio, not a per-record reconciliation.</p>
+        <div class="health-heading">
+            <div>
+                <h2>Pipeline health</h2>
+                <p id="health-period" class="health-subtitle">Loading ingestion and validation metrics…</p>
+            </div>
+            <label class="health-range" for="health-range">
+                Period
+                <select id="health-range" disabled>
+                    <option value="7">Last 7 days</option>
+                    <option value="14">Last 14 days</option>
+                    <option value="30" selected>Last 30 days</option>
+                </select>
+            </label>
+        </div>
+        <div class="health-meta">
+            <div><span>Latest bronze fetch · 30d</span><strong id="health-fetch">—</strong></div>
+            <div><span>Forecast error watermark</span><strong id="watermark">—</strong></div>
+            <div><span>Watermark age at export</span><strong id="health-watermark-age">—</strong></div>
+        </div>
+        <div class="kpis health-kpis" id="health-kpis"></div>
+        <div class="health-grid">
+            <article class="health-throughput">
+                <h3>Daily record volume</h3>
+                <p class="health-subtitle">Bronze ingestion compared with silver outcomes</p>
+                <div class="health-legend">
+                    <span><i class="legend-bar"></i> Ingested</span>
+                    <span><i class="legend-line"></i> Validated + rejected</span>
+                    <span><i class="legend-partial"></i> Snapshot day (partial)</span>
+                </div>
+                <div id="healthchart" class="chart health-chart" aria-label="Daily ingestion versus classified record counts"></div>
+                <p class="chart-note" id="health-chart-note"></p>
+            </article>
+            <article class="health-summary">
+                <h3>Validation outcomes</h3>
+                <p class="health-subtitle">Share of all classified records</p>
+                <div id="health-outcomes"></div>
+                <div class="health-rule"></div>
+                <h3>Volume checks</h3>
+                <dl id="health-checks" class="health-checks"></dl>
+                <p class="chart-note">Count differences compare tables by UTC fetch date, not individual records.</p>
+            </article>
+        </div>
+        <article class="health-detail">
+            <div class="health-detail-heading">
+                <div>
+                    <h3>Daily breakdown</h3>
+                    <p class="health-subtitle">Newest dates first · UTC</p>
+                </div>
+                <span id="health-table-count" class="health-subtitle"></span>
+            </div>
+            <div class="health-table-scroll" tabindex="0" role="region" aria-label="Daily pipeline health records">
+                <table class="health-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Fetch date</th>
+                            <th scope="col">Ingested</th>
+                            <th scope="col">Validated</th>
+                            <th scope="col">Rejected</th>
+                            <th scope="col">Difference¹</th>
+                            <th scope="col">Accepted²</th>
+                            <th scope="col">Volume status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="health-table-body"></tbody>
+                </table>
+            </div>
+            <p class="chart-note">¹ Ingested − (validated + rejected). A negative value indicates more classified than ingested rows. ² Validated ÷ (validated + rejected); unavailable when there are no outcomes. Equal counts do not prove record-level completeness. Expected ingestion volume is not tracked in this snapshot.</p>
         </article>
     </section>
     <footer>Open-Meteo forecasts · Databricks Delta Lake · Periodically exported public data</footer>

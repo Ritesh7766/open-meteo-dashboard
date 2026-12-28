@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from scripts.export_dashboard_data import build_snapshot, json_bytes, publish_snapshot
+from scripts.export_dashboard_data import QUERIES, build_snapshot, json_bytes, publish_snapshot
 
 
 def fixture():
@@ -28,7 +28,8 @@ def fixture():
         'rankings': [],
         'errors': [],
         'health': [
-            {'day':date(2026, 12, 21),'series':'Ingested','records':20},
+            {'day':date(2026, 12, 21),'series':'Ingested','records':20,
+             'latest_fetched_at':datetime(2026, 12, 21, 0, 15, tzinfo=timezone.utc)},
             {'day':date(2026, 12, 21),'series':'Validated','records':19},
             {'day':date(2026, 12, 21),'series':'Rejected','records':1}
         ],
@@ -60,6 +61,9 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(len(oslo['hourly']), 10)
             self.assertEqual(oslo['daily'], [['2026-12-21', -1, 2, 7]])
             self.assertEqual(read(root, manifest['summary'])['health'][1]['records'], 19)
+            self.assertEqual(read(root, manifest['summary'])['health'][0]['latest_fetched_at'],
+                             '2026-12-21T00:15:00+00:00')
+            self.assertEqual(QUERIES['health'].count('MAX(fetched_at) AS latest_fetched_at'), 3)
 
     def test_content_hash_stable_and_changes_with_content(self):
         with tempfile.TemporaryDirectory() as tmp:
