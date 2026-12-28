@@ -22,6 +22,25 @@ An interactive global weather analytics dashboard powered by a meteorological da
 - Daily and weekly weather rankings.
 - Forecast consistency analysis across prediction lead times.
 - ETL pipeline monitoring and data quality metrics.
+![Databricks](https://img.shields.io/badge/Databricks-FF3621?logo=databricks&logoColor=white)
+![Delta Lake](https://img.shields.io/badge/Delta_Lake-003366)
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![SQL](https://img.shields.io/badge/SQL-4479A1)
+![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)
+![Plotly](https://img.shields.io/badge/Plotly-3F4F75?logo=plotly&logoColor=white)
+![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-2088FF?logo=githubactions&logoColor=white)
+![GitHub Pages](https://img.shields.io/badge/GitHub_Pages-222222?logo=githubpages&logoColor=white)
+
+An interactive global weather analytics dashboard powered by a meteorological data warehouse built on Databricks and Delta Lake.
+
+## Features
+
+- Interactive global weather map with hourly forecast playback.
+- Seven-day city-level weather forecasts.
+- Temperature heatmaps and daily temperature trends.
+- Daily and weekly weather rankings.
+- Forecast consistency analysis across prediction lead times.
+- ETL pipeline monitoring and data quality metrics.
 
 ## Architecture
 
