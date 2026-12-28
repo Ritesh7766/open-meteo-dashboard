@@ -15,6 +15,16 @@ const temperatureColorscale = [
 ];
 const tempColorbar = { title: '°C', tickvals: [-30, -15, 0, 15, 30, 45] };
 
+// Traditional heatmap palettes; the city's own range remains adaptive.
+const hourlyPalettes = {
+    jet: {colorscale: 'Jet', reversescale: false},
+    hot: {colorscale: 'Hot', reversescale: false},
+    traffic: {colorscale: 'RdYlGn', reversescale: true}
+};
+const localDayLabel = new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric', month: 'short', timeZone: 'UTC'
+});
+
 const num = value => {
     if (value === null || value === undefined || value === '') return null;
     const n = Number(value);
@@ -112,6 +122,86 @@ function line(x, y, name, color, extra = {}) {
     };
 }
 
+function hourlyHeatmap(hourly, palette = 'jet') {
+    const colour = Object.hasOwn(hourlyPalettes, palette) ? hourlyPalettes[palette] : hourlyPalettes.jet;
+    const days = [...new Set(hourly.map(row => row[0]))].sort();
+    const hours = Array.from({length: 24}, (_, i) => String(i).padStart(2, '0') + ':00');
+    const cells = new Map(hourly.map(row => [
+        `${row[0]}/${Number(row[1])}`, num(row[2])
+    ]));
+    const z = days.map(day => hours.map((_, hour) =>
+        cells.get(`${day}/${hour}`) ?? null));
+    const values = z.flat().filter(value => value !== null);
+    if (!values.length) return null;
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    let zmin = Math.floor(min);
+    let zmax = Math.ceil(max);
+    // Prevent a constant/nearly constant forecast from exaggerating differences.
+    if (zmax - zmin < 2) {
+        const midpoint = (zmin + zmax) / 2;
+        zmin = midpoint - 1;
+        zmax = midpoint + 1;
+    }
+    const common = {
+        type: 'heatmap', x: hours, y: days, xgap: 2, ygap: 3,
+        zsmooth: false, hoverongaps: false
+    };
+    return {
+        min, max, zmin, zmax, days, hours, traces: [
+            {
+                ...common, z, ...colour, zmin, zmax,
+                colorbar: {
+                    orientation: 'h', title: {text: '°C', side: 'right'},
+                    x: .5, xanchor: 'center', y: -.18, yanchor: 'top',
+                    len: .82, thickness: 11, outlinewidth: 0, ypad: 2,
+                    nticks: 5, tickfont: {size: 11}
+                },
+                hovertemplate: '%{y} · %{x}<br><b>%{z:.1f} °C</b><extra></extra>'
+            },
+            {
+                ...common,
+                // A separate, neutral layer masks missing hours without
+                // misrepresenting them as the coldest temperature.
+                z: z.map(row => row.map(value => value === null ? 0 : null)),
+                zmin: 0, zmax: 1,
+                colorscale: [[0, '#e7eaf0'], [1, '#e7eaf0']],
+                showscale: false,
+                hovertemplate: '%{y} · %{x}<br>No forecast available<extra></extra>'
+            }
+        ]
+    };
+}
+
+function renderHourlyHeatmap(hourly) {
+    const model = hourlyHeatmap(hourly, $('heatmap-palette').value);
+    if (!model) {
+        $('heatmap-summary').textContent = '';
+        return message('heatmap', 'No hourly temperature values available');
+    }
+    const {days, hours, traces, min, max} = model;
+    $('heatmap-summary').textContent =
+        `Forecast range: ${min.toFixed(1)}–${max.toFixed(1)} °C · colours scaled to this city`;
+    return plot('heatmap', traces, {
+        showlegend: false, hovermode: 'closest',
+        hoverlabel: {bgcolor: '#24334a', font: {color: '#fff', size: 13}},
+        margin: {l: 65, r: 8, t: 6, b: 78},
+        xaxis: {
+            type: 'category', categoryorder: 'array', categoryarray: hours,
+            tickmode: 'array', tickvals: hours.filter((_, hour) => hour % 3 === 0),
+            tickfont: {size: 11}, showgrid: false, zeroline: false,
+            ticks: '', fixedrange: true
+        },
+        yaxis: {
+            type: 'category', categoryorder: 'array', categoryarray: days,
+            autorange: 'reversed', tickmode: 'array', tickvals: days,
+            ticktext: days.map(day => localDayLabel.format(new Date(day + 'T00:00:00Z'))),
+            tickfont: {size: 12}, showgrid: false, zeroline: false,
+            ticks: '', fixedrange: true, automargin: true
+        }
+    });
+}
+
 function message(id, text = 'No data available yet') {
     const element = $(id);
     if (window.Plotly && element.classList.contains('js-plotly-plot')) {
@@ -184,6 +274,7 @@ async function main() {
     });
     citySelect.replaceChildren(options);
     citySelect.disabled = !cities.length;
+    $('heatmap-palette').disabled = !cities.length;
 
     function renderKPIs(rows = null) {
         const temps = rows ? rows.map(row => num(row[1])).filter(t => t !== null) : [];
@@ -330,6 +421,7 @@ async function main() {
         if (!selected) {
             message('daily');
             message('heatmap');
+            $('heatmap-summary').textContent = '';
             return;
         }
 
@@ -354,27 +446,7 @@ async function main() {
                     }));
                 } else message('daily');
 
-                const days = [...new Set(data.hourly.map(row => row[0]))].sort();
-                const cells = new Map(data.hourly.map(row => [`${row[0]}/${row[1]}`, num(row[2])]));
-                if (days.length) {
-                    writes.push(plot('heatmap', [{
-                        type: 'heatmap',
-                        x: Array.from({ length: 24 }, (_, i) => i),
-                        y: days,
-                        z: days.map(day => Array.from({ length: 24 }, (_, i) =>
-                            cells.get(`${day}/${i}`) ?? null)),
-                        colorscale: temperatureColorscale,
-                        zmin: TEMP_MIN, zmax: TEMP_MAX,
-                        colorbar: tempColorbar,
-                        hoverongaps: false,
-                        hovertemplate:
-                            'Date: %{y}<br>Local hour: %{x}:00<br>Temperature: %{z:.1f} °C<extra></extra>'
-                    }], {
-                        xaxis: { title: 'Local hour', type: 'linear', dtick: 2 },
-                        yaxis: { type: 'category' },
-                        margin: { l: 88, r: 10, t: 10, b: 50 }
-                    }));
-                } else message('heatmap');
+                writes.push(renderHourlyHeatmap(data.hourly));
                 await Promise.all(writes);
                 if (request === cityRequest) $('city-status').textContent = '';
             });
@@ -384,15 +456,18 @@ async function main() {
                 $('city-status').textContent = error.message;
                 message('daily', 'City forecast could not be loaded.');
                 message('heatmap', 'City forecast could not be loaded.');
+                $('heatmap-summary').textContent = '';
             }
         }
     }
 
     let cityRequested = false;
-    citySelect.addEventListener('change', () => {
+    const requestCity = () => {
         cityRequested = true;
         renderCity();
-    });
+    };
+    citySelect.addEventListener('change', requestCity);
+    $('heatmap-palette').addEventListener('change', requestCity);
     whenVisible($('city-charts'), () => {
         if (!cityRequested) {
             cityRequested = true;

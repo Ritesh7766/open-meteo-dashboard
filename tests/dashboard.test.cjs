@@ -11,7 +11,7 @@ function harness() {
     function element(id) {
         const classes = new Set();
         return {
-            id, value: id === 'health-range' ? '30' : '0', textContent: '', children: [], disabled: false, style: {},
+            id, value: id === 'health-range' ? '30' : id === 'heatmap-palette' ? 'jet' : '0', textContent: '', children: [], disabled: false, style: {},
             setAttribute(name, value) { this[name] = value; },
             classList: {
                 add: name => classes.add(name), remove: name => classes.delete(name),
@@ -98,8 +98,19 @@ test('critical path requests only the manifest and one map chunk; other assets a
     await h.settle();
     assert.equal(h.requests.filter(r => r.url.includes('city-')).length, 1);
     const heatmap = h.charts.find(c => c.id === 'heatmap').traces[0];
-    assert.equal(heatmap.zmin, -30);
-    assert.equal(heatmap.zmax, 45);
+    assert.equal(heatmap.zmin, 24);
+    assert.equal(heatmap.zmax, 26);
+    assert.equal(heatmap.z[0][1], 25);
+    assert.equal(heatmap.z[0][0], null);
+    assert.equal(heatmap.xgap, 2);
+    assert.equal(heatmap.ygap, 3);
+    assert.equal(heatmap.colorscale, 'Jet');
+    const missing = h.charts.find(c => c.id === 'heatmap').traces[1];
+    assert.equal(missing.z[0][0], 0);
+    assert.equal(missing.z[0][1], null);
+    assert.equal(missing.showscale, false);
+    assert.equal(h.charts.find(c => c.id === 'heatmap').layout.yaxis.autorange, 'reversed');
+    assert.match(h.get('heatmap-summary').textContent, /25\.0–25\.0 °C/);
 
     h.get('city').value = '1';
     h.get('city').change();
@@ -187,4 +198,58 @@ test('empty or zero-ingestion snapshots do not invent rates', async () => {
     assert.equal(onlySilver.mismatchDays, 1);
     assert.equal(vm.runInContext("formatAge(utcTimestamp('2026-12-20 23:00:00'), '2026-12-21T01:00:00Z')", h.context), '2h 0m');
     assert.equal(vm.runInContext("formatAge(null, '2026-12-21T01:00:00Z')", h.context), 'Unavailable');
+});
+
+
+test('local heatmap spans the actual city temperatures without treating missing or zero values as cold gaps', async () => {
+    const h = harness();
+    await h.settle();
+    const result = vm.runInContext(`hourlyHeatmap([
+        ['2026-12-22',23,9.8],
+        ['2026-12-21',0,4.2],
+        ['2026-12-21',1,null],
+        ['2026-12-21',12,7.1]
+    ])`, h.context);
+    assert.equal(result.zmin, 4);
+    assert.equal(result.zmax, 10);
+    assert.deepEqual([...result.days], ['2026-12-21','2026-12-22']);
+    assert.equal(result.hours.length, 24);
+    assert.equal(result.hours[0], '00:00');
+    assert.equal(result.hours[23], '23:00');
+    assert.equal(result.traces[0].z[0][0], 4.2);
+    assert.equal(result.traces[0].z[0][1], null);
+    assert.equal(result.traces[0].z[1][23], 9.8);
+    assert.equal(result.traces[1].z[0][1], 0);
+    assert.equal(result.traces[1].z[1][23], null);
+    assert.equal(result.traces[0].colorbar.orientation, 'h');
+    const freezing = vm.runInContext("hourlyHeatmap([['2026-12-21',0,0]])", h.context);
+    assert.equal(freezing.zmin, -1);
+    assert.equal(freezing.zmax, 1);
+    assert.equal(freezing.traces[0].z[0][0], 0);
+    assert.equal(freezing.traces[1].z[0][0], null);
+    assert.equal(vm.runInContext("hourlyHeatmap([['2026-12-21',0,null]])", h.context), null);
+    assert.equal(vm.runInContext("hourlyHeatmap([])", h.context), null);
+});
+
+
+test('heatmap palette can change without downloading the same city again', async () => {
+    const h = harness();
+    await h.settle();
+    h.show('city-charts');
+    await h.settle();
+    assert.equal(h.get('heatmap-palette').disabled, false);
+    h.get('heatmap-palette').value = 'hot';
+    h.get('heatmap-palette').change();
+    await h.settle();
+    assert.equal(h.requests.filter(r => r.url.includes('city-')).length, 1);
+    assert.equal(h.charts.filter(c => c.id === 'heatmap').at(-1).traces[0].colorscale, 'Hot');
+    h.get('heatmap-palette').value = 'traffic';
+    h.get('heatmap-palette').change();
+    await h.settle();
+    const trace = h.charts.filter(c => c.id === 'heatmap').at(-1).traces[0];
+    assert.equal(h.requests.filter(r => r.url.includes('city-')).length, 1);
+    assert.equal(trace.colorscale, 'RdYlGn');
+    assert.equal(trace.reversescale, true);
+    assert.equal(trace.zmin, 24);
+    assert.equal(trace.zmax, 26);
 });

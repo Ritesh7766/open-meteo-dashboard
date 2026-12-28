@@ -4,10 +4,10 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Meteorological Data</title>
-    <link rel="stylesheet" href="styles.css?v=3">
+    <link rel="stylesheet" href="styles.css?v=5">
     <link rel="preconnect" href="https://cdn.plot.ly" crossorigin>
     <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" async></script>
-    <script src="dashboard.js?v=3" defer></script>
+    <script src="dashboard.js?v=5" defer></script>
 </head>
 <body>
 <main>
@@ -43,7 +43,25 @@
         <div class="loading-status" id="city-status" role="status"></div>
         <div class="grid" id="city-charts">
             <article><h3>Daily temperature outlook</h3><div id="daily" class="chart"></div></article>
-            <article><h3>Local hourly temperature</h3><div id="heatmap" class="chart"></div></article>
+            <article class="heatmap-card">
+                <div class="heatmap-heading">
+                    <h3>Local hourly temperature</h3>
+                    <label for="heatmap-palette" class="heatmap-palette-control">
+                        Palette
+                        <select id="heatmap-palette" disabled>
+                            <option value="jet" selected>Classic thermal (Jet)</option>
+                            <option value="hot">Hot</option>
+                            <option value="traffic">Green to red</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="heatmap-meta">
+                    <p id="heatmap-summary" class="heatmap-summary"></p>
+                    <span class="heatmap-missing"><i aria-hidden="true"></i> No forecast</span>
+                </div>
+                <div id="heatmap" class="chart heatmap-chart" aria-label="Hourly temperature heatmap by local date and hour"></div>
+                <p class="heatmap-caption">Hours shown in the selected city's local time. Hover over a cell for the temperature.</p>
+            </article>
         </div>
     </section>
     <section id="rankings">
