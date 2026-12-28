@@ -372,3 +372,21 @@ button:disabled, select:disabled, input:disabled {
 .heatmap-heading h3 { margin: 0; }
 .heatmap-palette-control { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #526581; }
 .heatmap-palette-control select { padding: 5px 7px; font-size: 12px; max-width: 175px; }
+
+/* Top bar and temperature calendar */
+.topbar { justify-content: flex-start; flex-wrap: wrap; }
+.topbar h1 { font-size: 20px; letter-spacing: -.4px; margin: 0; }
+.topbar a { margin-left: auto; }
+.pick { display: flex; align-items: center; gap: 8px; }
+.calendar-card h2 { font-size: 18px; margin: 0; }
+#calendar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.month { border: 1px solid #e0e7ef; border-radius: 8px; padding: 10px; }
+.month h3 { font-size: 13px; text-align: center; margin: 0 0 6px; }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.days b { font-size: 11px; font-weight: 500; text-align: center; color: #64748b; }
+.days i { height: 11px; border-radius: 2px; background: #e7eaf0; }
+.days span { height: 11px; }
+.scale { display: flex; align-items: center; gap: 8px; max-width: 520px; margin: 14px auto 8px; font-size: 12px; }
+.scale .bar { flex: 1; height: 9px; }
+@media (max-width: 900px) { #calendar { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { #calendar { grid-template-columns: 1fr; } }

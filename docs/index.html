@@ -4,20 +4,17 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Meteorological Data</title>
-    <link rel="stylesheet" href="styles.css?v=5">
+    <link rel="stylesheet" href="styles.css?v=6">
     <link rel="preconnect" href="https://cdn.plot.ly" crossorigin>
     <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" async></script>
-    <script src="dashboard.js?v=5" defer></script>
+    <script src="dashboard.js?v=6" defer></script>
 </head>
 <body>
 <main>
-    <header>
-        <div>
-            <small>OPEN-METEO / DATA WAREHOUSE</small>
-            <h1>Meteorological Intelligence</h1>
-            <p>Global forecasts, city analytics and forecast reliability.</p>
-        </div>
-        <a href="https://github.com/Ritesh7766/open-meteo-etl-pipeline">View source ↗</a>
+    <header class="topbar">
+        <h1>Open-Meteo Dashboard</h1>
+        <label for="city" class="pick">Location <select id="city" disabled></select></label>
+        <a href="https://github.com/Ritesh7766/open-meteo-etl-pipeline">View source</a>
     </header>
     <nav>
         <a href="#weather">Weather</a>
@@ -27,7 +24,24 @@
     </nav>
     <p id="status" role="status">Loading warehouse snapshot…</p>
     <section id="weather">
-        <h2>Weather explorer</h2>
+        <article class="calendar-card">
+            <div class="heatmap-heading">
+                <h2>Local daily temperature calendar</h2>
+                    <label for="heatmap-palette" class="heatmap-palette-control">
+                        Palette
+                        <select id="heatmap-palette" disabled>
+                            <option value="jet" selected>Classic thermal (Jet)</option>
+                            <option value="hot">Hot</option>
+                            <option value="traffic">Green to red</option>
+                        </select>
+                    </label>
+            </div>
+            <div class="heatmap-meta"><p id="calendar-summary" class="heatmap-summary"></p><span class="heatmap-missing"><i aria-hidden="true"></i> No data</span></div>
+            <div id="calendar"></div>
+            <div id="calendar-scale" class="scale"></div>
+            <p class="heatmap-caption">Days are in the selected city's local time. Hover over a day for its average temperature.</p>
+        </article>
+        <h2>Global station temperatures</h2>
         <div class="kpis" id="kpis"></div>
         <article>
             <div class="controls">
@@ -38,22 +52,12 @@
             <div class="loading-status" id="map-status" role="status"></div>
             <div id="map" class="map"></div>
         </article>
-        <label for="city">Explore city</label>
-        <select id="city" disabled></select>
         <div class="loading-status" id="city-status" role="status"></div>
         <div class="grid" id="city-charts">
             <article><h3>Daily temperature outlook</h3><div id="daily" class="chart"></div></article>
             <article class="heatmap-card">
                 <div class="heatmap-heading">
                     <h3>Local hourly temperature</h3>
-                    <label for="heatmap-palette" class="heatmap-palette-control">
-                        Palette
-                        <select id="heatmap-palette" disabled>
-                            <option value="jet" selected>Classic thermal (Jet)</option>
-                            <option value="hot">Hot</option>
-                            <option value="traffic">Green to red</option>
-                        </select>
-                    </label>
                 </div>
                 <div class="heatmap-meta">
                     <p id="heatmap-summary" class="heatmap-summary"></p>

@@ -35,6 +35,11 @@ QUERIES = {
           CAST(:start_utc AS DATE) - INTERVAL 1 DAY
           AND CAST(:end_utc AS DATE) + INTERVAL 1 DAY
         ORDER BY forecast_date''',
+    'history': f'''SELECT name,country,forecast_date,mean_temperature_c AS temp
+        FROM {SCHEMA}.gold_city_daily
+        WHERE is_complete AND forecast_date >= CAST(:start_utc AS DATE) - INTERVAL 366 DAYS
+          AND forecast_date < CAST(:start_utc AS DATE)
+        ORDER BY forecast_date''',
     'rankings': f'''SELECT name,country,travel_score FROM {SCHEMA}.gold_city_weekly_ranking
         WHERE travel_score IS NOT NULL ORDER BY travel_score DESC LIMIT 30''',
     'errors': f'''SELECT CAST(FLOOR(lead_hours/24) AS INT) AS lead_day,
@@ -109,6 +114,10 @@ def build_snapshot(data, root, exported_at, chunk_hours=CHUNK_HOURS):
     for row in data['daily']:
         daily_by_city[city_key(row)].append(row)
 
+    history_by_city = defaultdict(list)
+    for row in data.get('history', []):
+        history_by_city[city_key(row)].append([row['forecast_date'], row['temp']])
+
     # Dictionary-code repeated descriptions; coordinates/names live only in the manifest.
     weather = sorted({r['weather'] for r in hourly if r['weather'] is not None})
     weather_ids = {label: index for index, label in enumerate(weather)}
@@ -124,6 +133,8 @@ def build_snapshot(data, root, exported_at, chunk_hours=CHUNK_HOURS):
             'hourly': [[r['forecast_date'], r['forecast_hour'], r['temp']] for r in rows],
             'daily': [[r['forecast_date'], r['low'], r['temp'], r['high']] for r in daily],
         }
+        if history_by_city[key]:
+            payload['history'] = history_by_city[key]
         first = rows[0]
         cities.append({
             'name': key[0], 'country': key[1],
